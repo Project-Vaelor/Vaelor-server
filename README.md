@@ -1,5 +1,4 @@
 # server
-soon
 
 ```
 uv sync --all-groups

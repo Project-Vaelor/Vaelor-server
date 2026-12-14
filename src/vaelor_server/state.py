@@ -1,0 +1,117 @@
+from dataclasses import dataclass, field
+
+from .config import DEFAULT_MOVEMENT, PLAYER_HALF_HEIGHT
+from .world.grid import WorldGrid
+
+
+@dataclass
+class PlayerState:
+    id: str
+    username: str = ""
+    admin: bool = False
+    x: float = 0.0
+    y: float = 0.0
+    z: float = 0.0
+    vx: float = 0.0
+    vy: float = 0.0
+    vz: float = 0.0
+    yaw: float = 0.0
+    on_ground: bool = False
+    move_x: float = 0.0
+    move_z: float = 0.0
+    pending_jump: bool = False
+    last_seq: int = 0
+    movement: dict = field(default_factory=lambda: dict(DEFAULT_MOVEMENT))
+
+    @property
+    def pos(self) -> tuple[float, float, float]:
+        return self.x, self.y, self.z
+
+
+@dataclass
+class NpcState:
+    id: str
+    x: float = 0.0
+    y: float = 0.0
+    z: float = 0.0
+    yaw: float = 0.0
+    path: list = field(default_factory=list)
+    segment: int = 0
+    progress: float = 0.0
+    speed: float = 1.6
+
+
+@dataclass
+class ObjectState:
+    id: str
+    x: float = 0.0
+    y: float = 0.0
+    z: float = 0.0
+    active: bool = True
+
+
+class WorldState:
+    def __init__(self, grid: WorldGrid) -> None:
+        self.grid = grid
+        self.players: dict[str, PlayerState] = {}
+        self.npcs: dict[str, NpcState] = {}
+        self.objects: dict[str, ObjectState] = {}
+        self.tick: int = 0
+        self.events: list[dict] = []
+        self._spawn_cursor = 0
+        self._load_chunks()
+
+    def _load_chunks(self) -> None:
+        for cell in sorted(self.grid.chunks):
+            chunk = self.grid.chunks[cell]
+            for npc in chunk.npcs:
+                npc_id = str(npc.get("id") or npc.get("npc_id"))
+                pos = npc.get("pos") or [0.0, 0.0, 0.0]
+                path = [
+                    (float(p[0]), float(p[1]), float(p[2]))
+                    for p in (npc.get("path") or [])
+                ]
+                self.npcs[npc_id] = NpcState(
+                    id=npc_id,
+                    x=float(pos[0]),
+                    y=float(pos[1]),
+                    z=float(pos[2]),
+                    path=path,
+                    speed=float(npc.get("speed", 1.6)),
+                )
+            for obj in chunk.objects:
+                obj_id = str(obj.get("id"))
+                pos = obj.get("pos") or [0.0, 0.0, 0.0]
+                self.objects[obj_id] = ObjectState(
+                    id=obj_id,
+                    x=float(pos[0]),
+                    y=float(pos[1]),
+                    z=float(pos[2]),
+                    active=bool(obj.get("active", True)),
+                )
+
+    def spawn_pos(self) -> tuple[float, float, float]:
+        spawns = self.grid.all_spawns()
+        if not spawns:
+            return 0.0, PLAYER_HALF_HEIGHT, 0.0
+        pos = spawns[self._spawn_cursor % len(spawns)]
+        self._spawn_cursor += 1
+        return pos
+
+    def add_player(self, player_id: str, username: str, admin: bool) -> PlayerState:
+        x, y, z = self.spawn_pos()
+        player = PlayerState(
+            id=player_id,
+            username=username,
+            admin=admin,
+            x=x,
+            y=y,
+            z=z,
+            on_ground=True,
+            movement=self.grid.movement_at(x, z, DEFAULT_MOVEMENT),
+        )
+        self.players[player_id] = player
+        return player
+
+    def emit(self, event: dict) -> None:
+        self.events.append(event)
