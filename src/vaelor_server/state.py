@@ -1,6 +1,6 @@
 from dataclasses import dataclass, field
 
-from .config import DEFAULT_MOVEMENT, PLAYER_HALF_HEIGHT
+from .config import ACCESS_PLAYER, DEFAULT_MOVEMENT, PLAYER_HALF_HEIGHT
 from .world.grid import WorldGrid
 
 
@@ -8,7 +8,7 @@ from .world.grid import WorldGrid
 class PlayerState:
     id: str
     username: str = ""
-    admin: bool = False
+    access_level: int = ACCESS_PLAYER
     x: float = 0.0
     y: float = 0.0
     z: float = 0.0
@@ -36,6 +36,7 @@ class NpcState:
     z: float = 0.0
     yaw: float = 0.0
     path: list = field(default_factory=list)
+    scene: str = ""
     segment: int = 0
     progress: float = 0.0
     speed: float = 1.6
@@ -77,6 +78,7 @@ class WorldState:
                     y=float(pos[1]),
                     z=float(pos[2]),
                     path=path,
+                    scene=str(npc.get("scene") or ""),
                     speed=float(npc.get("speed", 1.6)),
                 )
             for obj in chunk.objects:
@@ -98,12 +100,14 @@ class WorldState:
         self._spawn_cursor += 1
         return pos
 
-    def add_player(self, player_id: str, username: str, admin: bool) -> PlayerState:
+    def add_player(
+        self, player_id: str, username: str, access_level: int
+    ) -> PlayerState:
         x, y, z = self.spawn_pos()
         player = PlayerState(
             id=player_id,
             username=username,
-            admin=admin,
+            access_level=access_level,
             x=x,
             y=y,
             z=z,

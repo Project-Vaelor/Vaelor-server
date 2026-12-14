@@ -1,3 +1,4 @@
+from ..config import ROLE_TITLE
 from ..state import NpcState, ObjectState, PlayerState, WorldState
 
 CATEGORIES = ("players", "npcs", "objects")
@@ -5,6 +6,9 @@ CATEGORIES = ("players", "npcs", "objects")
 
 def player_entity(p: PlayerState) -> dict:
     return {
+        "username": p.username,
+        "access_level": p.access_level,
+        "role": ROLE_TITLE.get(p.access_level, ""),
         "x": p.x,
         "y": p.y,
         "z": p.z,
@@ -18,7 +22,7 @@ def player_entity(p: PlayerState) -> dict:
 
 
 def npc_entity(n: NpcState) -> dict:
-    return {"x": n.x, "y": n.y, "z": n.z, "yaw": n.yaw}
+    return {"x": n.x, "y": n.y, "z": n.z, "yaw": n.yaw, "scene": n.scene}
 
 
 def object_entity(o: ObjectState) -> dict:

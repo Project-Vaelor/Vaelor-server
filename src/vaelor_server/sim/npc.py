@@ -44,19 +44,23 @@ def step_npc(npc: NpcState, grid: WorldGrid, dt: float) -> None:
         return
 
     closed = path[0] == path[-1]
-    segments = len(path) - 1 if closed else len(path)
+    segments = len(path) - 1
     if segments <= 0:
         return
 
-    npc.segment %= segments
+    npc.segment = min(npc.segment, segments - 1)
     remaining = npc.speed * dt
 
     for _ in range(segments):
         a = path[npc.segment]
-        b = path[(npc.segment + 1) % len(path)]
+        b = path[npc.segment + 1]
         seg_len = math.dist(a, b)
         if seg_len < 1e-6:
+            if not closed and npc.segment >= segments - 1:
+                npc.progress = 1.0
+                break
             npc.segment = (npc.segment + 1) % segments
+            npc.progress = 0.0
             continue
 
         to_end = (1.0 - npc.progress) * seg_len
@@ -66,13 +70,17 @@ def step_npc(npc: NpcState, grid: WorldGrid, dt: float) -> None:
             break
 
         remaining -= to_end
+        if not closed and npc.segment >= segments - 1:
+            npc.progress = 1.0
+            remaining = 0.0
+            break
         npc.segment = (npc.segment + 1) % segments
         npc.progress = 0.0
         if remaining <= 0.0:
             break
 
     a = path[npc.segment]
-    b = path[(npc.segment + 1) % len(path)]
+    b = path[npc.segment + 1]
     t = npc.progress
     npc.x = a[0] + (b[0] - a[0]) * t
     npc.y = a[1] + (b[1] - a[1]) * t

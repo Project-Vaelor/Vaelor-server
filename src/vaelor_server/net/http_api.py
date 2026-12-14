@@ -1,8 +1,9 @@
 from aiohttp import web
 
-from .. import config
+from ..database.security import verify_password
+from ..database.uow import UnitOfWork
 from ..state import WorldState
-from .ws import account_by_token
+from .auth import account_by_token
 
 
 async def login_handler(request: web.Request) -> web.Response:
@@ -11,18 +12,20 @@ async def login_handler(request: web.Request) -> web.Response:
     except Exception:
         return web.json_response({"error": "Invalid JSON"}, status=400)
 
-    username = data.get("username")
-    password = data.get("password")
+    username = str(data.get("username") or "")
+    password = str(data.get("password") or "")
 
-    player = config.players.get(username)
-    if player and player["password"] == password:
-        return web.json_response({"token": str(player["id"])}, status=200)
+    async with UnitOfWork() as uow:
+        player = await uow.players.get_by_username(username)
+
+    if player is not None and verify_password(password, player.password):
+        return web.json_response({"token": str(player.id)}, status=200)
 
     return web.json_response({"error": "Неверный логин или пароль"}, status=401)
 
 
 async def chunk_handler(request: web.Request) -> web.Response:
-    if account_by_token(request.headers.get("Authorization")) is None:
+    if await account_by_token(request.headers.get("Authorization")) is None:
         return web.Response(status=401, text="Unauthorized")
 
     try:

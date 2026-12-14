@@ -5,18 +5,9 @@ from aiohttp import web
 
 from .. import config
 from ..state import NpcState, WorldState
+from .auth import account_by_token
 from .broadcast import Session
 from .protocol import full_for_cells
-
-
-def players_by_id() -> dict:
-    return {p["id"]: p for p in config.players.values()}
-
-
-def account_by_token(token: str | None) -> dict | None:
-    if not token:
-        return None
-    return players_by_id().get(token)
 
 
 async def _handle_intent(world: WorldState, session: Session, data: dict) -> None:
@@ -44,7 +35,16 @@ async def _handle_chat(world: WorldState, session: Session, data: dict) -> None:
     text = str(data.get("text", ""))[:300]
     player = world.players.get(session.player_id)
 
-    if player is not None and player.admin and text.startswith("/spawn"):
+    if text.startswith("/spawn"):
+        if player is None or player.access_level < config.ACCESS_GM:
+            world.emit(
+                {
+                    "type": "interact_error",
+                    "player_id": session.player_id,
+                    "message": "Недостаточно прав",
+                }
+            )
+            return
         parts = text.split()
         if len(parts) == 5:
             try:
@@ -67,6 +67,7 @@ async def _handle_chat(world: WorldState, session: Session, data: dict) -> None:
                 {
                     "type": "chat_message",
                     "player_id": "server",
+                    "username": "server",
                     "text": f"NPC {npc_id} заспавнен",
                 }
             )
@@ -79,7 +80,17 @@ async def _handle_chat(world: WorldState, session: Session, data: dict) -> None:
         )
         return
 
-    world.emit({"type": "chat_message", "player_id": session.player_id, "text": text})
+    world.emit(
+        {
+            "type": "chat_message",
+            "role": config.ROLE_TITLE.get(player.access_level, "")
+            if player is not None
+            else "",
+            "player_id": session.player_id,
+            "username": player.username if player is not None else "server",
+            "text": text,
+        }
+    )
 
 
 async def _handle_interact(world: WorldState, session: Session, data: dict) -> None:
@@ -135,17 +146,15 @@ async def websocket_handler(request: web.Request) -> web.StreamResponse:
     world: WorldState = app["world"]
     sessions: dict = app["sessions"]
 
-    account = account_by_token(request.headers.get("Authorization"))
+    account = await account_by_token(request.headers.get("Authorization"))
     if account is None:
         return web.Response(status=401, text="Unauthorized")
 
     ws = web.WebSocketResponse()
     await ws.prepare(request)
 
-    player_id = account["id"]
-    player = world.add_player(
-        player_id, account["username"], bool(account.get("admin"))
-    )
+    player_id = str(account.id)
+    player = world.add_player(player_id, account.username, account.access_level)
     subscribed = world.grid.subscriptions(world.grid.cell_of(player.x, player.z))
     full = full_for_cells(world, subscribed)
 
@@ -160,6 +169,7 @@ async def websocket_handler(request: web.Request) -> web.StreamResponse:
         {
             "type": "welcome",
             "player_id": player_id,
+            "username": player.username,
             "tick": world.tick,
             "tick_rate": config.TICK_RATE,
             "movement": player.movement,

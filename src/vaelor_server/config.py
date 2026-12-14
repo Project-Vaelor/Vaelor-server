@@ -20,12 +20,14 @@ DEFAULT_MOVEMENT = {
     "gravity": 9.8,
 }
 
-players = {
-    "fazzyt": {
-        "id": "1",
-        "username": "fazzyt",
-        "password": "1234",
-        "admin": True,
-    },
-    "test": {"id": "2", "username": "test", "password": "1234", "admin": False},
+DATABASE_URL = "sqlite+aiosqlite:///database.db"
+
+ACCESS_PLAYER = 1
+ACCESS_MODERATOR = 2
+ACCESS_GM = 3
+
+ROLE_TITLE = {
+    1: "player",
+    2: "moderator",
+    3: "observer",
 }

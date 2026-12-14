@@ -2,6 +2,7 @@ import asyncio
 
 from aiohttp import web
 
+from .database.seed import seed_default_players
 from .net.http_api import chunk_handler, login_handler
 from .net.loop import game_loop
 from .net.ws import websocket_handler
@@ -10,6 +11,7 @@ from .world.grid import WorldGrid
 
 
 async def start_background_tasks(app: web.Application) -> None:
+    await seed_default_players()
     app["game_loop"] = asyncio.create_task(game_loop(app["world"], app["sessions"]))
 
 
