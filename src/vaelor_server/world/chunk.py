@@ -1,5 +1,7 @@
 from dataclasses import dataclass, field
 
+from ..schemas.world import ChunkSchema
+
 
 @dataclass
 class Chunk:
@@ -14,25 +16,16 @@ class Chunk:
 
     def __post_init__(self) -> None:
         self.raw = self.raw or {}
-        self.terrain = self.raw.get("terrain") or {"type": "flat", "ground_y": 0.0}
-        self.movement = self.raw.get("movement") or {}
-        self.spawns = self.raw.get("spawns") or []
+        self.schema = ChunkSchema.model_validate(self.raw)
+        self.terrain = self.schema.terrain.model_dump(mode="json")
+        self.movement = self.schema.movement.model_dump(exclude_none=True)
+        self.spawns = [list(s) for s in self.schema.spawns]
+        self.props = [p.model_dump(mode="json") for p in self.schema.props]
+        self.objects = [o.model_dump(mode="json") for o in self.schema.objects]
+        self.npcs = [n.model_dump(mode="json") for n in self.schema.npcs]
         self.colliders = []
-
-        for item in (self.raw.get("props") or []) + (self.raw.get("objects") or []):
-            self.colliders.extend(item.get("colliders") or [])
-
-    @property
-    def props(self) -> list[dict]:
-        return self.raw.get("props") or []
-
-    @property
-    def objects(self) -> list[dict]:
-        return self.raw.get("objects") or []
-
-    @property
-    def npcs(self) -> list[dict]:
-        return self.raw.get("npcs") or []
+        for item in self.props + self.objects:
+            self.colliders.extend(item["colliders"])
 
     def covers(self, x: float, z: float) -> bool:
         cx, cz = self.cell

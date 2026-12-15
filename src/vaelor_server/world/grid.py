@@ -28,13 +28,25 @@ class WorldGrid:
             except ValueError:
                 continue
             self.index[cell] = path
-            raw = json.loads(path.read_text(encoding="utf-8"))
-            self.chunks[cell] = Chunk(
-                location=location,
-                cell=cell,
-                size=float(raw.get("size", CELL_SIZE)),
-                raw=raw,
-            )
+            try:
+                raw = json.loads(path.read_text(encoding="utf-8"))
+                chunk = Chunk(
+                    location=location,
+                    cell=cell,
+                    size=float(raw.get("size", CELL_SIZE)),
+                    raw=raw,
+                )
+            except ValueError as exc:
+                raise ValueError(f"Invalid chunk {path}: {exc}") from exc
+            if chunk.schema.cell != cell:
+                raise ValueError(
+                    f"Invalid chunk {path}: cell {chunk.schema.cell} != {cell}"
+                )
+            if chunk.schema.location != location:
+                raise ValueError(
+                    f"Invalid chunk {path}: location '{chunk.schema.location}'"
+                )
+            self.chunks[cell] = chunk
 
     def has_cell(self, cell: tuple[int, int]) -> bool:
         return cell in self.chunks
