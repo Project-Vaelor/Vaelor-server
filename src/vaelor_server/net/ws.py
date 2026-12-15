@@ -4,10 +4,29 @@ import math
 from aiohttp import web
 
 from .. import config
-from ..state import NpcState, WorldState
-from .auth import account_by_token
+from ..database.uow import UnitOfWork
+from ..state import NpcState, PlayerState, WorldState
+from .auth import account_by_token, character_for_account
 from .broadcast import Session
 from .protocol import full_for_cells
+
+
+async def _save_character_position(player_id: str, player: PlayerState) -> None:
+    if not player_id.isdigit():
+        return
+    try:
+        async with UnitOfWork() as uow:
+            character = await uow.characters.get_by_id(int(player_id))
+            if character is None:
+                return
+            await uow.characters.update(
+                character,
+                position_x=player.x,
+                position_y=player.y,
+                position_z=player.z,
+            )
+    except Exception as exc:
+        print(f"Не удалось сохранить позицию {player_id}: {exc}")
 
 
 async def _handle_intent(world: WorldState, session: Session, data: dict) -> None:
@@ -21,14 +40,15 @@ async def _handle_intent(world: WorldState, session: Session, data: dict) -> Non
     if length > 1.0:
         mx, mz = mx / length, mz / length
 
-    player.move_x = mx
-    player.move_z = mz
-    if data.get("jump"):
-        player.pending_jump = True
-
-    seq = int(data.get("seq", player.last_seq))
-    if seq > player.last_seq:
-        player.last_seq = seq
+    seq = int(data.get("seq", 0))
+    if seq <= player.last_seq:
+        return
+    if player.intents and seq <= player.intents[-1][0]:
+        return
+    if len(player.intents) >= config.MAX_QUEUED_INTENTS:
+        dropped = player.intents.popleft()
+        player.last_seq = max(player.last_seq, dropped[0])
+    player.intents.append((seq, mx, mz, bool(data.get("jump"))))
 
 
 async def _handle_chat(world: WorldState, session: Session, data: dict) -> None:
@@ -150,11 +170,33 @@ async def websocket_handler(request: web.Request) -> web.StreamResponse:
     if account is None:
         return web.Response(status=401, text="Unauthorized")
 
+    character_id = (
+        request.headers.get("X-Character-Id")
+        or request.query.get("character_id")
+    )
+    character = await character_for_account(account.id, character_id)
+    if character is None:
+        return web.Response(status=400, text="Character required")
+
+    player_id = str(character.id)
+    if player_id in world.players:
+        return web.Response(status=409, text="Character already in game")
+
     ws = web.WebSocketResponse()
     await ws.prepare(request)
 
-    player_id = str(account.id)
-    player = world.add_player(player_id, account.username, account.access_level)
+    stored_pos = (
+        character.position_x,
+        character.position_y,
+        character.position_z,
+    )
+    position = None if stored_pos == (0.0, 0.0, 0.0) else stored_pos
+    player = world.add_player(
+        player_id,
+        character.name,
+        account.access_level,
+        position=position,
+    )
     subscribed = world.grid.subscriptions(world.grid.cell_of(player.x, player.z))
     full = full_for_cells(world, subscribed)
 
@@ -180,7 +222,7 @@ async def websocket_handler(request: web.Request) -> web.StreamResponse:
         }
     )
     sessions[ws] = session
-    print(f"Игрок {player_id} подключился.")
+    print(f"Игрок {player.username} подключился.")
 
     try:
         async for msg in ws:
@@ -194,7 +236,9 @@ async def websocket_handler(request: web.Request) -> web.StreamResponse:
                 await handle_message(world, session, data)
     finally:
         sessions.pop(ws, None)
-        world.players.pop(player_id, None)
-        print(f"Игрок {player_id} отключился.")
+        player = world.players.pop(player_id, None)
+        if player is not None:
+            await _save_character_position(player_id, player)
+        print(f"Игрок {player.username if player is not None else player_id} отключился.")
 
     return ws

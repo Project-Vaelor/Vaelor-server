@@ -3,7 +3,13 @@ import asyncio
 from aiohttp import web
 
 from .database.seed import seed_default_players
-from .net.http_api import chunk_handler, login_handler
+from .net.http_api import (
+    characters_handler,
+    chunk_handler,
+    create_character_handler,
+    delete_character_handler,
+    login_handler,
+)
 from .net.loop import game_loop
 from .net.ws import websocket_handler
 from .state import WorldState
@@ -27,6 +33,11 @@ def create_app() -> web.Application:
 
     app.router.add_get("/ws", websocket_handler)
     app.router.add_post("/api/login", login_handler)
+    app.router.add_get("/api/characters", characters_handler)
+    app.router.add_post("/api/characters", create_character_handler)
+    app.router.add_delete(
+        "/api/characters/{character_id}", delete_character_handler
+    )
     app.router.add_get("/api/chunk/{cx}/{cz}", chunk_handler)
     app.on_startup.append(start_background_tasks)
     app.on_cleanup.append(cleanup_background_tasks)

@@ -4,12 +4,14 @@ from typing import Self
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from vaelor_server.database.engine import async_session_factory
-from vaelor_server.database.repositories.players import PlayersRepository
+from vaelor_server.database.repositories.accounts import AccountsRepository
+from vaelor_server.database.repositories.characters import CharactersRepository
 
 
 class UnitOfWork:
     session: AsyncSession | None = None
-    players: PlayersRepository | None = None
+    accounts: AccountsRepository | None = None
+    characters: CharactersRepository | None = None
 
     def __init__(
         self,
@@ -19,7 +21,8 @@ class UnitOfWork:
 
     async def __aenter__(self) -> Self:
         self.session = self._session_factory()
-        self.players = PlayersRepository(self.session)
+        self.accounts = AccountsRepository(self.session)
+        self.characters = CharactersRepository(self.session)
         return self
 
     async def __aexit__(
@@ -39,7 +42,8 @@ class UnitOfWork:
         finally:
             await session.close()
             self.session = None
-            self.players = None
+            self.accounts = None
+            self.characters = None
 
     async def commit(self) -> None:
         if self.session is not None:

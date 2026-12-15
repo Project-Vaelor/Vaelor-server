@@ -1,3 +1,4 @@
+from collections import deque
 from dataclasses import dataclass, field
 
 from .config import ACCESS_PLAYER, DEFAULT_MOVEMENT, PLAYER_HALF_HEIGHT
@@ -21,6 +22,7 @@ class PlayerState:
     move_z: float = 0.0
     pending_jump: bool = False
     last_seq: int = 0
+    intents: deque = field(default_factory=deque)
     movement: dict = field(default_factory=lambda: dict(DEFAULT_MOVEMENT))
 
     @property
@@ -101,9 +103,13 @@ class WorldState:
         return pos
 
     def add_player(
-        self, player_id: str, username: str, access_level: int
+        self,
+        player_id: str,
+        username: str,
+        access_level: int,
+        position: tuple[float, float, float] | None = None,
     ) -> PlayerState:
-        x, y, z = self.spawn_pos()
+        x, y, z = position if position is not None else self.spawn_pos()
         player = PlayerState(
             id=player_id,
             username=username,

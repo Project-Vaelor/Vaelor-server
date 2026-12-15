@@ -20,7 +20,7 @@ def _lerp_angle(a: float, b: float, t: float) -> float:
 
 STEP_EPS = 0.05
 SUPPORT_MARGIN = 0.3
-SNAP_TOL = 0.2
+SNAP_TOL = 0.02
 
 
 def _colliders_near(grid: WorldGrid, x: float, z: float) -> list[dict]:
@@ -66,11 +66,23 @@ def _resolve_horizontal(
                 px = hx - abs(dx)
                 pz = hz - abs(dz)
                 if px < pz:
-                    nx = bx + math.copysign(hx, dx if dx != 0.0 else 1.0)
-                    p.vx = 0.0
+                    if dx >= 0.0:
+                        nx = bx + hx
+                        if p.vx < 0.0:
+                            p.vx = 0.0
+                    else:
+                        nx = bx - hx
+                        if p.vx > 0.0:
+                            p.vx = 0.0
                 else:
-                    nz = bz + math.copysign(hz, dz if dz != 0.0 else 1.0)
-                    p.vz = 0.0
+                    if dz >= 0.0:
+                        nz = bz + hz
+                        if p.vz < 0.0:
+                            p.vz = 0.0
+                    else:
+                        nz = bz - hz
+                        if p.vz > 0.0:
+                            p.vz = 0.0
         else:
             dx = nx - bx
             dz = nz - bz
@@ -92,15 +104,14 @@ def _resolve_horizontal(
 
 
 def _support_height(
-    ny: float, nx: float, nz: float, colliders: list[dict]
+    ny: float, nx: float, nz: float, colliders: list[dict], prev_feet: float
 ) -> float | None:
-    feet = ny - PLAYER_HALF_HEIGHT
     best: float | None = None
     for collider in colliders:
         kind = collider.get("type", "box")
         bx, by, bz, half_x, half_y, half_z = _collider_bounds(collider)
         top = by + half_y
-        if feet < top - SNAP_TOL:
+        if prev_feet < top - SNAP_TOL:
             continue
         dx = nx - bx
         dz = nz - bz
@@ -116,6 +127,14 @@ def _support_height(
 
 
 def step_player(p: PlayerState, grid: WorldGrid, dt: float) -> None:
+    if not p.intents:
+        return
+    seq, move_x, move_z, jump = p.intents.popleft()
+    p.last_seq = seq
+    p.move_x = move_x
+    p.move_z = move_z
+    p.pending_jump = False
+
     m = p.movement
     speed = float(m.get("speed", 5.0))
     jump_velocity = float(m.get("jump_velocity", 4.5))
@@ -127,7 +146,7 @@ def step_player(p: PlayerState, grid: WorldGrid, dt: float) -> None:
     if not p.on_ground:
         p.vy -= gravity * dt
 
-    mx, mz = p.move_x, p.move_z
+    mx, mz = move_x, move_z
     length = math.hypot(mx, mz)
     if length > 1.0:
         mx, mz = mx / length, mz / length
@@ -138,12 +157,11 @@ def step_player(p: PlayerState, grid: WorldGrid, dt: float) -> None:
     p.vx = _lerp(p.vx, mx * speed, weight)
     p.vz = _lerp(p.vz, mz * speed, weight)
 
-    jump = p.pending_jump
-    p.pending_jump = False
     if p.on_ground and jump:
         p.vy = jump_velocity
         p.on_ground = False
 
+    prev_feet = p.y - PLAYER_HALF_HEIGHT
     nx = p.x + p.vx * dt
     ny = p.y + p.vy * dt
     nz = p.z + p.vz * dt
@@ -165,7 +183,7 @@ def step_player(p: PlayerState, grid: WorldGrid, dt: float) -> None:
     colliders = _colliders_near(grid, nx, nz)
     chunk = grid.chunk_at(nx, nz)
     support = chunk.height_at(nx, nz) if chunk is not None else None
-    prop_support = _support_height(ny, nx, nz, colliders)
+    prop_support = _support_height(ny, nx, nz, colliders, prev_feet)
     if prop_support is not None:
         support = prop_support if support is None else max(support, prop_support)
     if support is None:

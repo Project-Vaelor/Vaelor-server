@@ -7,7 +7,11 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from vaelor_server.config import DATABASE_URL
-from vaelor_server.database.models import BaseModel, PlayersModel  # noqa: F401
+from vaelor_server.database.models import (  # noqa: F401
+    AccountsModel,
+    BaseModel,
+    CharactersModel,
+)
 
 config = context.config
 config.set_main_option("sqlalchemy.url", DATABASE_URL)
