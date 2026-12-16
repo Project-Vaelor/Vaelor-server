@@ -2,6 +2,7 @@ import asyncio
 import re
 
 from aiohttp import web
+from pydantic import ValidationError
 
 from .. import config
 from ..database.models.characters import CharactersModel
@@ -11,9 +12,15 @@ from ..database.security import (
     verify_password,
 )
 from ..database.uow import UnitOfWork
+from ..schemas.messages import (
+    CreateCharacterRequest,
+    LoginRequest,
+    LogoutRequest,
+)
 from ..state import WorldState
 from ..timeutils import utcnow
 from .auth import account_by_token, authenticate_request
+from .validation import InvalidMessage, loads_strict_json
 
 NAME_RE = re.compile(r"^[A-Za-zА-Яа-яЁё0-9_]{2,32}$")
 
@@ -29,19 +36,40 @@ def _character_json(character: CharactersModel) -> dict:
     }
 
 
+def _bad_request(message: str = "Некорректные данные запроса") -> web.Response:
+    return web.json_response({"error": message}, status=400)
+
+
+async def _read_json_object(
+    request: web.Request, *, required: bool = True
+) -> dict | None:
+    if not required and not request.can_read_body:
+        return None
+    raw = await request.read()
+    if not raw:
+        if required:
+            raise InvalidMessage("Пустое тело запроса")
+        return None
+    data = loads_strict_json(raw)
+    if not isinstance(data, dict):
+        raise InvalidMessage("Тело запроса должно быть JSON-объектом")
+    return data
+
+
 async def login_handler(request: web.Request) -> web.Response:
     try:
-        data = await request.json()
-    except Exception:
-        return web.json_response({"error": "Invalid JSON"}, status=400)
-
-    username = str(data.get("username") or "")
-    password = str(data.get("password") or "")
+        data = await _read_json_object(request)
+    except InvalidMessage as exc:
+        return _bad_request(str(exc))
+    try:
+        payload = LoginRequest.model_validate(data)
+    except ValidationError:
+        return _bad_request()
 
     async with UnitOfWork() as uow:
-        account = await uow.accounts.get_by_username(username)
+        account = await uow.accounts.get_by_username(payload.username)
         if account is None or not await asyncio.to_thread(
-            verify_password, password, account.password
+            verify_password, payload.password, account.password
         ):
             return web.json_response({"error": "Неверный логин или пароль"}, status=401)
 
@@ -75,13 +103,15 @@ async def logout_handler(request: web.Request) -> web.Response:
 
     account, session = auth
     revoke_all = request.query.get("all", "").lower() in {"1", "true", "yes"}
-    if request.can_read_body:
-        try:
-            data = await request.json()
-        except Exception:
-            data = None
-        if isinstance(data, dict):
-            revoke_all = revoke_all or bool(data.get("all"))
+    try:
+        data = await _read_json_object(request, required=False)
+        if data is not None:
+            payload = LogoutRequest.model_validate(data)
+            revoke_all = revoke_all or payload.all
+    except InvalidMessage as exc:
+        return _bad_request(str(exc))
+    except ValidationError:
+        return _bad_request()
 
     async with UnitOfWork() as uow:
         if revoke_all:
@@ -117,16 +147,16 @@ async def create_character_handler(request: web.Request) -> web.Response:
         return web.json_response({"error": "Unauthorized"}, status=401)
 
     try:
-        data = await request.json()
-    except Exception:
-        return web.json_response({"error": "Invalid JSON"}, status=400)
+        data = await _read_json_object(request)
+        payload = CreateCharacterRequest.model_validate(data)
+    except InvalidMessage as exc:
+        return _bad_request(str(exc))
+    except ValidationError:
+        return _bad_request("Некорректные данные персонажа")
 
-    name = str(data.get("name") or "").strip()
+    name = payload.name
     if not NAME_RE.fullmatch(name):
-        return web.json_response(
-            {"error": ("Имя: 2–32 символа, буквы, цифры и подчёркивание")},
-            status=400,
-        )
+        return _bad_request("Имя: 2–32 символа, буквы, цифры и подчёркивание")
 
     async with UnitOfWork() as uow:
         count = await uow.characters.count_by_account(account.id)
@@ -155,10 +185,13 @@ async def delete_character_handler(request: web.Request) -> web.Response:
     if account is None:
         return web.json_response({"error": "Unauthorized"}, status=401)
 
+    raw_character_id = request.match_info["character_id"]
+    if not raw_character_id.isdigit() or len(raw_character_id) > 19:
+        return _bad_request("Bad character id")
     try:
-        character_id = int(request.match_info["character_id"])
+        character_id = int(raw_character_id)
     except ValueError:
-        return web.json_response({"error": "Bad character id"}, status=400)
+        return _bad_request("Bad character id")
 
     async with UnitOfWork() as uow:
         character = await uow.characters.get_by_id(character_id)

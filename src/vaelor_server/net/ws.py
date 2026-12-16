@@ -1,18 +1,61 @@
-import json
+import asyncio
+import contextlib
 import math
+import traceback
 
 from aiohttp import web
+from pydantic import ValidationError
 
 from .. import config
 from ..database.uow import UnitOfWork
+from ..schemas.messages import (
+    ChatMessage,
+    IntentMessage,
+    InteractRequest,
+    SpawnCommand,
+)
 from ..state import NpcState, PlayerState, WorldState
 from .auth import account_by_token, character_for_account
 from .broadcast import Session
 from .protocol import full_for_cells
+from .validation import (
+    InvalidMessage,
+    MessageValidationError,
+    dumps_strict_json,
+    loads_strict_json,
+)
+
+MESSAGE_SCHEMAS = {
+    "intent": IntentMessage,
+    "chat_message": ChatMessage,
+    "interact_request": InteractRequest,
+}
+
+
+def _format_error(exc: Exception) -> str:
+    if isinstance(exc, ValidationError):
+        errors = exc.errors(include_url=False)
+        if errors:
+            first = errors[0]
+            location = ".".join(str(part) for part in first.get("loc", ()))
+            message = str(first.get("msg", "Некорректное значение"))
+            return f"{location}: {message}" if location else message
+    return str(exc) or "Некорректное сообщение"
+
+
+async def _send_ws_error(ws: web.WebSocketResponse, code: str, message: str) -> None:
+    with contextlib.suppress(Exception):
+        await ws.send_str(
+            dumps_strict_json(
+                {"type": "message_error", "code": code, "message": message}
+            )
+        )
 
 
 async def _save_character_position(player_id: str, player: PlayerState) -> None:
     if not player_id.isdigit():
+        return
+    if not all(math.isfinite(value) for value in player.pos):
         return
     try:
         async with UnitOfWork() as uow:
@@ -29,18 +72,22 @@ async def _save_character_position(player_id: str, player: PlayerState) -> None:
         print(f"Не удалось сохранить позицию {player_id}: {exc}")
 
 
-async def _handle_intent(world: WorldState, session: Session, data: dict) -> None:
+async def _handle_intent(
+    world: WorldState, session: Session, message: IntentMessage
+) -> None:
     player = world.players.get(session.player_id)
     if player is None:
         return
 
-    mx = float(data.get("mx", 0.0))
-    mz = float(data.get("mz", 0.0))
+    mx = message.mx
+    mz = message.mz
+    if not (math.isfinite(mx) and math.isfinite(mz)):
+        return
     length = math.hypot(mx, mz)
     if length > 1.0:
         mx, mz = mx / length, mz / length
 
-    seq = int(data.get("seq", 0))
+    seq = message.seq
     if seq <= player.last_seq:
         return
     if player.intents and seq <= player.intents[-1][0]:
@@ -48,11 +95,13 @@ async def _handle_intent(world: WorldState, session: Session, data: dict) -> Non
     if len(player.intents) >= config.MAX_QUEUED_INTENTS:
         dropped = player.intents.popleft()
         player.last_seq = max(player.last_seq, dropped[0])
-    player.intents.append((seq, mx, mz, bool(data.get("jump"))))
+    player.intents.append((seq, mx, mz, message.jump))
 
 
-async def _handle_chat(world: WorldState, session: Session, data: dict) -> None:
-    text = str(data.get("text", ""))[:300]
+async def _handle_chat(
+    world: WorldState, session: Session, message: ChatMessage
+) -> None:
+    text = message.text
     player = world.players.get(session.player_id)
 
     if text.startswith("/spawn"):
@@ -68,27 +117,35 @@ async def _handle_chat(world: WorldState, session: Session, data: dict) -> None:
         parts = text.split()
         if len(parts) == 5:
             try:
-                npc_id, x, y, z = (
-                    parts[1],
-                    float(parts[2]),
-                    float(parts[3]),
-                    float(parts[4]),
+                command = SpawnCommand(
+                    npc_id=parts[1],
+                    x=float(parts[2]),
+                    y=float(parts[3]),
+                    z=float(parts[4]),
                 )
-            except ValueError:
+            except (ValueError, ValidationError):
                 world.emit(
                     {
                         "type": "interact_error",
-                        "message": "Использование: /spawn <id> <x> <y> <z>",
+                        "message": (
+                            "Использование: /spawn <id> <x> <y> <z> "
+                            "с конечными координатами"
+                        ),
                     }
                 )
                 return
-            world.npcs[npc_id] = NpcState(id=npc_id, x=x, y=y, z=z)
+            world.npcs[command.npc_id] = NpcState(
+                id=command.npc_id,
+                x=command.x,
+                y=command.y,
+                z=command.z,
+            )
             world.emit(
                 {
                     "type": "chat_message",
                     "player_id": "server",
                     "username": "server",
-                    "text": f"NPC {npc_id} заспавнен",
+                    "text": f"NPC {command.npc_id} заспавнен",
                 }
             )
             return
@@ -113,8 +170,10 @@ async def _handle_chat(world: WorldState, session: Session, data: dict) -> None:
     )
 
 
-async def _handle_interact(world: WorldState, session: Session, data: dict) -> None:
-    obj = world.objects.get(str(data.get("object_id", "")))
+async def _handle_interact(
+    world: WorldState, session: Session, message: InteractRequest
+) -> None:
+    obj = world.objects.get(message.object_id)
     player = world.players.get(session.player_id)
 
     if obj is None or not obj.active:
@@ -152,13 +211,22 @@ async def _handle_interact(world: WorldState, session: Session, data: dict) -> N
 
 
 async def handle_message(world: WorldState, session: Session, data: dict) -> None:
+    if not isinstance(data, dict):
+        raise MessageValidationError("Ожидается JSON-объект")
     msg_type = data.get("type")
-    if msg_type == "intent":
-        await _handle_intent(world, session, data)
-    elif msg_type == "chat_message":
-        await _handle_chat(world, session, data)
-    elif msg_type == "interact_request":
-        await _handle_interact(world, session, data)
+    if not isinstance(msg_type, str):
+        raise MessageValidationError("Поле type должно быть строкой")
+    schema = MESSAGE_SCHEMAS.get(msg_type)
+    if schema is None:
+        raise MessageValidationError("Неизвестный тип сообщения")
+
+    message = schema.model_validate(data)
+    if isinstance(message, IntentMessage):
+        await _handle_intent(world, session, message)
+    elif isinstance(message, ChatMessage):
+        await _handle_chat(world, session, message)
+    elif isinstance(message, InteractRequest):
+        await _handle_interact(world, session, message)
 
 
 async def websocket_handler(request: web.Request) -> web.StreamResponse:
@@ -181,7 +249,7 @@ async def websocket_handler(request: web.Request) -> web.StreamResponse:
     if player_id in world.players:
         return web.Response(status=409, text="Character already in game")
 
-    ws = web.WebSocketResponse()
+    ws = web.WebSocketResponse(max_msg_size=config.MAX_WS_MESSAGE_BYTES)
     await ws.prepare(request)
 
     stored_pos = (
@@ -189,7 +257,14 @@ async def websocket_handler(request: web.Request) -> web.StreamResponse:
         character.position_y,
         character.position_z,
     )
-    position = None if stored_pos == (0.0, 0.0, 0.0) else stored_pos
+    if all(math.isfinite(value) for value in stored_pos) and stored_pos != (
+        0.0,
+        0.0,
+        0.0,
+    ):
+        position = stored_pos
+    else:
+        position = None
     player = world.add_player(
         player_id,
         character.name,
@@ -206,40 +281,67 @@ async def websocket_handler(request: web.Request) -> web.StreamResponse:
         last_sent=full,
     )
 
-    await ws.send_json(
-        {
-            "type": "welcome",
-            "player_id": player_id,
-            "username": player.username,
-            "tick": world.tick,
-            "tick_rate": config.TICK_RATE,
-            "movement": player.movement,
-            "cells": [[cx, cz] for cx, cz in sorted(subscribed)],
-            "players": full["players"],
-            "npcs": full["npcs"],
-            "objects": full["objects"],
-        }
+    await ws.send_str(
+        dumps_strict_json(
+            {
+                "type": "welcome",
+                "player_id": player_id,
+                "username": player.username,
+                "tick": world.tick,
+                "tick_rate": config.TICK_RATE,
+                "movement": player.movement,
+                "cells": [[cx, cz] for cx, cz in sorted(subscribed)],
+                "players": full["players"],
+                "npcs": full["npcs"],
+                "objects": full["objects"],
+            }
+        )
     )
     sessions[ws] = session
     print(f"Игрок {player.username} подключился.")
 
+    loop = asyncio.get_running_loop()
+    rate_window_start = loop.time()
+    rate_count = 0
+    rate_limited = False
+
     try:
         async for msg in ws:
+            if msg.type == web.WSMsgType.ERROR:
+                break
             if msg.type != web.WSMsgType.TEXT:
                 continue
-            try:
-                data = json.loads(msg.data)
-            except (ValueError, TypeError):
+
+            now = loop.time()
+            if now - rate_window_start >= 1.0:
+                rate_window_start = now
+                rate_count = 0
+                rate_limited = False
+            if rate_count >= config.MAX_WS_MESSAGES_PER_SECOND:
+                if not rate_limited:
+                    rate_limited = True
+                    await _send_ws_error(ws, "rate_limited", "Слишком много сообщений")
                 continue
-            if isinstance(data, dict):
+            rate_count += 1
+
+            try:
+                data = loads_strict_json(msg.data)
+            except InvalidMessage:
+                await _send_ws_error(ws, "invalid_json", "Некорректный JSON")
+                continue
+            if not isinstance(data, dict):
+                await _send_ws_error(ws, "invalid_message", "Ожидается JSON-объект")
+                continue
+
+            try:
                 await handle_message(world, session, data)
+            except (ValidationError, MessageValidationError) as exc:
+                await _send_ws_error(ws, "invalid_message", _format_error(exc))
+            except Exception:
+                traceback.print_exc()
+                await _send_ws_error(ws, "internal_error", "Ошибка обработки сообщения")
     finally:
         sessions.pop(ws, None)
         player = world.players.pop(player_id, None)
         if player is not None:
             await _save_character_position(player_id, player)
-        print(
-            f"Игрок {player.username if player is not None else player_id} отключился."
-        )
-
-    return ws

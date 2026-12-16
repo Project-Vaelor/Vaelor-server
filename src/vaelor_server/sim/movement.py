@@ -131,6 +131,8 @@ def step_player(p: PlayerState, grid: WorldGrid, dt: float) -> None:
         return
     seq, move_x, move_z, jump = p.intents.popleft()
     p.last_seq = seq
+    if not (math.isfinite(move_x) and math.isfinite(move_z)):
+        return
     p.move_x = move_x
     p.move_z = move_z
     p.pending_jump = False

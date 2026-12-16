@@ -1,3 +1,4 @@
+from vaelor_server import config
 from vaelor_server.database.models import AccountsModel, CharactersModel, SessionsModel
 from vaelor_server.database.security import hash_session_token
 from vaelor_server.database.uow import UnitOfWork
@@ -5,13 +6,17 @@ from vaelor_server.timeutils import ensure_utc, utcnow
 
 
 def parse_bearer_token(authorization: str | None) -> str | None:
-    if not authorization:
+    if not authorization or len(authorization) > config.MAX_AUTHORIZATION_LENGTH:
         return None
     parts = authorization.split(None, 1)
     if len(parts) != 2 or parts[0].lower() != "bearer":
         return None
     token = parts[1].strip()
-    if not token or any(ch.isspace() for ch in token):
+    if (
+        not token
+        or len(token) > config.MAX_TOKEN_LENGTH
+        or any(ch.isspace() for ch in token)
+    ):
         return None
     return token
 
@@ -47,7 +52,7 @@ async def account_by_token(authorization: str | None) -> AccountsModel | None:
 async def character_for_account(
     account_id: int, character_id: str | None
 ) -> CharactersModel | None:
-    if not character_id or not character_id.isdigit():
+    if not character_id or len(character_id) > 19 or not character_id.isdigit():
         return None
     async with UnitOfWork() as uow:
         character = await uow.characters.get_by_id(int(character_id))

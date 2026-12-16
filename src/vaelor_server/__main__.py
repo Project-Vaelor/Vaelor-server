@@ -2,6 +2,7 @@ import asyncio
 
 from aiohttp import web
 
+from . import config
 from .database.seed import seed_dev_account
 from .net.http_api import (
     characters_handler,
@@ -28,7 +29,7 @@ async def cleanup_background_tasks(app: web.Application) -> None:
 
 
 def create_app() -> web.Application:
-    app = web.Application()
+    app = web.Application(client_max_size=config.MAX_HTTP_BODY_BYTES)
     app["world"] = WorldState(WorldGrid())
     app["sessions"] = {}
 

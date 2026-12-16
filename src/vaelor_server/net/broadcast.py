@@ -1,4 +1,3 @@
-import json
 from dataclasses import dataclass, field
 
 from vaelor_server.config import KEYFRAME_EVERY
@@ -9,6 +8,7 @@ from vaelor_server.net.protocol import (
     has_changes,
     merge_entities,
 )
+from vaelor_server.net.validation import dumps_strict_json
 from vaelor_server.state import WorldState
 
 
@@ -22,7 +22,12 @@ class Session:
 
 async def _send(session: Session, message: dict) -> bool:
     try:
-        await session.ws.send_str(json.dumps(message))
+        payload = dumps_strict_json(message)
+    except (TypeError, ValueError) as exc:
+        print(f"Пропущено некорректное исходящее сообщение: {exc}")
+        return False
+    try:
+        await session.ws.send_str(payload)
         return True
     except Exception:
         return False
