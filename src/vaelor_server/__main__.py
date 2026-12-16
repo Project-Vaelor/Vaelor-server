@@ -35,9 +35,7 @@ def create_app() -> web.Application:
     app.router.add_post("/api/login", login_handler)
     app.router.add_get("/api/characters", characters_handler)
     app.router.add_post("/api/characters", create_character_handler)
-    app.router.add_delete(
-        "/api/characters/{character_id}", delete_character_handler
-    )
+    app.router.add_delete("/api/characters/{character_id}", delete_character_handler)
     app.router.add_get("/api/chunk/{cx}/{cz}", chunk_handler)
     app.on_startup.append(start_background_tasks)
     app.on_cleanup.append(cleanup_background_tasks)

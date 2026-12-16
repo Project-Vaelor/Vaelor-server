@@ -170,9 +170,8 @@ async def websocket_handler(request: web.Request) -> web.StreamResponse:
     if account is None:
         return web.Response(status=401, text="Unauthorized")
 
-    character_id = (
-        request.headers.get("X-Character-Id")
-        or request.query.get("character_id")
+    character_id = request.headers.get("X-Character-Id") or request.query.get(
+        "character_id"
     )
     character = await character_for_account(account.id, character_id)
     if character is None:
@@ -239,6 +238,8 @@ async def websocket_handler(request: web.Request) -> web.StreamResponse:
         player = world.players.pop(player_id, None)
         if player is not None:
             await _save_character_position(player_id, player)
-        print(f"Игрок {player.username if player is not None else player_id} отключился.")
+        print(
+            f"Игрок {player.username if player is not None else player_id} отключился."
+        )
 
     return ws

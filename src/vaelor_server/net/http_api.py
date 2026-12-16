@@ -79,11 +79,7 @@ async def create_character_handler(request: web.Request) -> web.Response:
     name = str(data.get("name") or "").strip()
     if not NAME_RE.fullmatch(name):
         return web.json_response(
-            {
-                "error": (
-                    "Имя: 2–32 символа, буквы, цифры и подчёркивание"
-                )
-            },
+            {"error": ("Имя: 2–32 символа, буквы, цифры и подчёркивание")},
             status=400,
         )
 
@@ -94,9 +90,7 @@ async def create_character_handler(request: web.Request) -> web.Response:
                 {"error": "Достигнут лимит персонажей на аккаунте"}, status=409
             )
         if await uow.characters.get_by_name(name) is not None:
-            return web.json_response(
-                {"error": "Имя персонажа уже занято"}, status=409
-            )
+            return web.json_response({"error": "Имя персонажа уже занято"}, status=409)
         world: WorldState = request.app["world"]
         x, y, z = world.spawn_pos()
         character = await uow.characters.create(
