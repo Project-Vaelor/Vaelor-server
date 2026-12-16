@@ -11,6 +11,7 @@ from vaelor_server.database.models import (  # noqa: F401
     AccountsModel,
     BaseModel,
     CharactersModel,
+    SessionsModel,
 )
 
 config = context.config

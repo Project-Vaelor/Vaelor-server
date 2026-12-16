@@ -1,15 +1,15 @@
 import json
 from dataclasses import dataclass, field
 
-from ..config import KEYFRAME_EVERY
-from ..state import WorldState
-from .protocol import (
+from vaelor_server.config import KEYFRAME_EVERY
+from vaelor_server.net.protocol import (
     CATEGORIES,
     diff,
     full_for_cells,
     has_changes,
     merge_entities,
 )
+from vaelor_server.state import WorldState
 
 
 @dataclass

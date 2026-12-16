@@ -1,13 +1,122 @@
-# server
+# Vaelor Server
 
-```
+Сервер игрового мира Vaelor: aiohttp (HTTP API + WebSocket), SQLAlchemy/Alembic,
+SQLite.
+
+## Установка и запуск
+
+```bash
 uv sync --all-groups
+uv run alembic upgrade head
 uv run vaelor-server
 ```
 
-Миграции (alembic):
+Сервер слушает `0.0.0.0:8080`. Для локальной разработки по умолчанию
+используется `database.db` (SQLite).
 
+### Переменные окружения
+
+| Переменная | По умолчанию | Назначение |
+| --- | --- | --- |
+| `VAELOR_DATABASE_URL` | `sqlite+aiosqlite:///database.db` | URL подключения SQLAlchemy |
+| `VAELOR_SESSION_TTL_DAYS` | `30` | Срок жизни сессии (дней) |
+| `VAELOR_DEV_SEED` | выключен | Включить создание dev-аккаунта (`1`/`true`) |
+| `VAELOR_DEV_USERNAME` | `dev` | Имя dev-аккаунта |
+| `VAELOR_DEV_PASSWORD` | генерируется | Пароль dev-аккаунта |
+| `VAELOR_DEV_ACCESS_LEVEL` | `1` (player) | Уровень доступа dev-аккаунта (`1`, `2`, `3`) |
+
+## Аккаунты
+
+### Production
+
+На чистом старте сервер **не создаёт никаких аккаунтов** и не использует
+пароли из исходников. Первого пользователя/администратора создайте вручную
+после миграций:
+
+```bash
+# обычный игрок (пароль будет запрошен интерактивно)
+uv run vaelor-server-admin create-account --username player1
+
+# администратор/GM (уровень доступа 3)
+uv run vaelor-server-admin create-account --username admin --admin
 ```
+
+Пароль можно передать через `--password` или переменную окружения
+`VAELOR_ACCOUNT_PASSWORD` (удобно для неинтерактивных деплоев):
+
+```bash
+VAELOR_ACCOUNT_PASSWORD='надёжный-пароль' \
+  uv run vaelor-server-admin create-account --username admin --admin
+```
+
+Полезные команды:
+
+```bash
+uv run vaelor-server-admin list-accounts
+uv run vaelor-server-admin set-password --username player1
+uv run vaelor-server-admin revoke-sessions --username player1
+uv run vaelor-server-admin delete-account --username player1
+```
+
+После входа в клиенте персонажа можно создать на экране выбора персонажа.
+
+### Dev-режим
+
+Создание тестового аккаунта включается только осознанно:
+
+```bash
+VAELOR_DEV_SEED=1 uv run vaelor-server
+```
+
+По умолчанию создаётся один аккаунт `dev` с уровнем `player` и случайным
+паролем; пароль один раз печатается в stdout. GM по умолчанию не создаётся.
+Свои учётные данные можно задать через `VAELOR_DEV_USERNAME`,
+`VAELOR_DEV_PASSWORD` и `VAELOR_DEV_ACCESS_LEVEL` (например, `3` для GM).
+Если аккаунт с таким именем уже существует, seed его не перезаписывает.
+
+### Ротация и удаление старых дефолтных аккаунтов
+
+В старых локальных БД могли остаться аккаунты из прежнего безусловного seed:
+`fazzyt` (GM) и `test` с паролем `1234`. Проверьте свою БД и удалите или
+смените им пароли:
+
+```bash
+uv run vaelor-server-admin list-accounts
+
+# удалить
+uv run vaelor-server-admin delete-account --username fazzyt
+uv run vaelor-server-admin delete-account --username test
+
+# либо сменить пароль (все сессии аккаунта будут отозваны)
+uv run vaelor-server-admin set-password --username fazzyt
+```
+
+## Миграции
+
+```bash
 uv run alembic upgrade head
 uv run alembic revision --autogenerate -m "название"
+```
+
+## Аутентификация
+
+- `POST /api/login` (`{"username": "...", "password": "..."}`) возвращает
+  случайный токен сессии (`secrets.token_urlsafe(32)`), срок жизни по
+  умолчанию 30 дней.
+- В БД (`Sessions`) хранится только SHA-256 хеш токена; открытый токен
+  показывается клиенту один раз при логине.
+- Защищённые HTTP-запросы и WebSocket handshake передают заголовок
+  `Authorization: Bearer <token>`. Числовой ID аккаунта токеном больше не
+  является.
+- `POST /api/logout` отзывает текущую сессию; тело `{"all": true}` (или
+  `?all=1`) отзывает все сессии аккаунта. Отозванный/истёкший токен
+  возвращает `401`.
+- Пароли аккаунтов хранятся как PBKDF2-HMAC-SHA256 с солью.
+
+## Тесты и линтер
+
+```bash
+uv run --no-sync pytest
+uv run --no-sync ruff check .
+uv run --no-sync ruff format --check .
 ```

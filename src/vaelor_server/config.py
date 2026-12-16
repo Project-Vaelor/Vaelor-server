@@ -1,3 +1,5 @@
+import os
+from datetime import timedelta
 from pathlib import Path
 
 CELL_SIZE = 32.0
@@ -20,7 +22,10 @@ DEFAULT_MOVEMENT = {
     "gravity": 9.8,
 }
 
-DATABASE_URL = "sqlite+aiosqlite:///database.db"
+DATABASE_URL = os.getenv("VAELOR_DATABASE_URL", "sqlite+aiosqlite:///database.db")
+
+SESSION_TTL_DAYS = int(os.getenv("VAELOR_SESSION_TTL_DAYS", "30"))
+SESSION_TTL = timedelta(days=SESSION_TTL_DAYS)
 
 MAX_CHARACTERS_PER_ACCOUNT = 10
 MAX_QUEUED_INTENTS = 240

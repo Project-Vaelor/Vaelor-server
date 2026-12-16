@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import os
+import secrets
 
 ALGORITHM = "pbkdf2_sha256"
 ITERATIONS = 200_000
@@ -26,3 +27,11 @@ def verify_password(password: str, stored: str) -> bool:
     except ValueError:
         return False
     return hmac.compare_digest(expected, digest)
+
+
+def generate_session_token() -> str:
+    return secrets.token_urlsafe(32)
+
+
+def hash_session_token(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()

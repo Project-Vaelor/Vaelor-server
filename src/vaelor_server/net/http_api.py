@@ -1,13 +1,19 @@
+import asyncio
 import re
 
 from aiohttp import web
 
 from .. import config
 from ..database.models.characters import CharactersModel
-from ..database.security import verify_password
+from ..database.security import (
+    generate_session_token,
+    hash_session_token,
+    verify_password,
+)
 from ..database.uow import UnitOfWork
 from ..state import WorldState
-from .auth import account_by_token
+from ..timeutils import utcnow
+from .auth import account_by_token, authenticate_request
 
 NAME_RE = re.compile(r"^[A-Za-zА-Яа-яЁё0-9_]{2,32}$")
 
@@ -34,19 +40,58 @@ async def login_handler(request: web.Request) -> web.Response:
 
     async with UnitOfWork() as uow:
         account = await uow.accounts.get_by_username(username)
+        if account is None or not await asyncio.to_thread(
+            verify_password, password, account.password
+        ):
+            return web.json_response({"error": "Неверный логин или пароль"}, status=401)
 
-    if account is not None and verify_password(password, account.password):
-        return web.json_response(
-            {
-                "token": str(account.id),
-                "username": account.username,
-                "access_level": account.access_level,
-                "max_characters": config.MAX_CHARACTERS_PER_ACCOUNT,
-            },
-            status=200,
+        token = generate_session_token()
+        now = utcnow()
+        expires_at = now + config.SESSION_TTL
+        await uow.sessions.create(
+            account_id=account.id,
+            token_hash=hash_session_token(token),
+            created_at=now,
+            expires_at=expires_at,
+            revoked_at=None,
         )
 
-    return web.json_response({"error": "Неверный логин или пароль"}, status=401)
+    return web.json_response(
+        {
+            "token": token,
+            "username": account.username,
+            "access_level": account.access_level,
+            "max_characters": config.MAX_CHARACTERS_PER_ACCOUNT,
+            "expires_at": expires_at.isoformat(),
+        },
+        status=200,
+    )
+
+
+async def logout_handler(request: web.Request) -> web.Response:
+    auth = await authenticate_request(request.headers.get("Authorization"))
+    if auth is None:
+        return web.json_response({"error": "Unauthorized"}, status=401)
+
+    account, session = auth
+    revoke_all = request.query.get("all", "").lower() in {"1", "true", "yes"}
+    if request.can_read_body:
+        try:
+            data = await request.json()
+        except Exception:
+            data = None
+        if isinstance(data, dict):
+            revoke_all = revoke_all or bool(data.get("all"))
+
+    async with UnitOfWork() as uow:
+        if revoke_all:
+            await uow.sessions.revoke_all_for_account(account.id, utcnow())
+        else:
+            stored = await uow.sessions.get_by_id(session.id)
+            if stored is not None and stored.revoked_at is None:
+                await uow.sessions.update(stored, revoked_at=utcnow())
+
+    return web.json_response({"ok": True}, status=200)
 
 
 async def characters_handler(request: web.Request) -> web.Response:

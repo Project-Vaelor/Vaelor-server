@@ -19,11 +19,14 @@ dependencies = [
 [dependency-groups]
 dev = [
     "prek>=0.6.1",
+    "pytest>=9.0.0",
+    "pytest-asyncio>=1.0.0",
     "ruff>=0.17.7",
 ]
 
 [project.scripts]
 vaelor-server = "vaelor_server.__main__:main"
+vaelor-server-admin = "vaelor_server.cli:main"
 
 [build-system]
 requires = ["hatchling", "hatch-vcs"]
@@ -62,5 +65,13 @@ hooks = [
 repo = "local"
 hooks = [
     {id = "ruff-check", name = "ruff check", entry = "uv run --no-sync ruff check --fix", language = "system", types = ["python"]},
-    {id = "ruff-format", name = "ruff format", entry = "uv run --no-sync ruff format", language = "system", types = ["python"]}
+    {id = "ruff-format", name = "ruff format", entry = "uv run --no-sync ruff format", language = "system", types = ["python"]},
+    {id = "pytest", name = "pytest", entry = "uv run --no-sync pytest", language = "system", types = ["python"], pass_filenames = false}
 ]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+norecursedirs = ["alembic", ".*", ".venv"]
+addopts = "--ignore=alembic"

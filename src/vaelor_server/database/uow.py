@@ -6,12 +6,14 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from vaelor_server.database.engine import async_session_factory
 from vaelor_server.database.repositories.accounts import AccountsRepository
 from vaelor_server.database.repositories.characters import CharactersRepository
+from vaelor_server.database.repositories.sessions import SessionsRepository
 
 
 class UnitOfWork:
     session: AsyncSession | None = None
     accounts: AccountsRepository | None = None
     characters: CharactersRepository | None = None
+    sessions: SessionsRepository | None = None
 
     def __init__(
         self,
@@ -23,6 +25,7 @@ class UnitOfWork:
         self.session = self._session_factory()
         self.accounts = AccountsRepository(self.session)
         self.characters = CharactersRepository(self.session)
+        self.sessions = SessionsRepository(self.session)
         return self
 
     async def __aexit__(
@@ -44,6 +47,7 @@ class UnitOfWork:
             self.session = None
             self.accounts = None
             self.characters = None
+            self.sessions = None
 
     async def commit(self) -> None:
         if self.session is not None:

@@ -2,13 +2,14 @@ import asyncio
 
 from aiohttp import web
 
-from .database.seed import seed_default_players
+from .database.seed import seed_dev_account
 from .net.http_api import (
     characters_handler,
     chunk_handler,
     create_character_handler,
     delete_character_handler,
     login_handler,
+    logout_handler,
 )
 from .net.loop import game_loop
 from .net.ws import websocket_handler
@@ -17,7 +18,7 @@ from .world.grid import WorldGrid
 
 
 async def start_background_tasks(app: web.Application) -> None:
-    await seed_default_players()
+    await seed_dev_account()
     app["game_loop"] = asyncio.create_task(game_loop(app["world"], app["sessions"]))
 
 
@@ -33,6 +34,7 @@ def create_app() -> web.Application:
 
     app.router.add_get("/ws", websocket_handler)
     app.router.add_post("/api/login", login_handler)
+    app.router.add_post("/api/logout", logout_handler)
     app.router.add_get("/api/characters", characters_handler)
     app.router.add_post("/api/characters", create_character_handler)
     app.router.add_delete("/api/characters/{character_id}", delete_character_handler)
