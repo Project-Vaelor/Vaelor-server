@@ -1,6 +1,7 @@
 from collections import deque
 from dataclasses import dataclass, field
 
+from . import config
 from .config import ACCESS_PLAYER, DEFAULT_MOVEMENT, PLAYER_HALF_HEIGHT
 from .world.grid import WorldGrid
 
@@ -124,4 +125,8 @@ class WorldState:
         return player
 
     def emit(self, event: dict) -> None:
+        limit = max(1, config.MAX_WORLD_EVENTS)
+        overflow = len(self.events) - limit + 1
+        if overflow > 0:
+            del self.events[:overflow]
         self.events.append(event)

@@ -82,6 +82,7 @@ async def _finish_session(
     slot_lock: asyncio.Lock,
     reservation: object,
     lock_held: bool,
+    session: Session | None = None,
 ) -> None:
     need_lock = player is not None or lock_held
     lock_acquired = lock_held
@@ -101,9 +102,14 @@ async def _finish_session(
         else:
             registry.release(player_id, reservation)
         registry.cleanup(player_id)
+        if session is not None:
+            await session.stop()
         if not ws.closed:
             with contextlib.suppress(Exception):
-                await ws.close()
+                await asyncio.wait_for(
+                    ws.close(drain=False),
+                    timeout=config.WS_CLOSE_TIMEOUT_SECONDS,
+                )
 
 
 async def _run_cleanup(coro) -> None:
@@ -302,7 +308,12 @@ async def websocket_handler(request: web.Request) -> web.StreamResponse:
     if reservation is None:
         return web.Response(status=409, text="Character already in game")
 
-    ws = web.WebSocketResponse(max_msg_size=config.MAX_WS_MESSAGE_BYTES)
+    ws = web.WebSocketResponse(
+        max_msg_size=config.MAX_WS_MESSAGE_BYTES,
+        heartbeat=config.WS_HEARTBEAT_SECONDS,
+        receive_timeout=config.WS_RECEIVE_TIMEOUT_SECONDS,
+        timeout=config.WS_CLOSE_TIMEOUT_SECONDS,
+    )
     slot_lock = registry.lock_for(player_id)
     lock_held = False
     player: PlayerState | None = None
@@ -346,23 +357,27 @@ async def websocket_handler(request: web.Request) -> web.StreamResponse:
             owner=reservation,
         )
 
-        await ws.send_str(
-            dumps_strict_json(
-                {
-                    "type": "welcome",
-                    "player_id": player_id,
-                    "username": player.username,
-                    "tick": world.tick,
-                    "tick_rate": config.TICK_RATE,
-                    "movement": player.movement,
-                    "cells": [[cx, cz] for cx, cz in sorted(subscribed)],
-                    "players": full["players"],
-                    "npcs": full["npcs"],
-                    "objects": full["objects"],
-                }
-            )
+        await asyncio.wait_for(
+            ws.send_str(
+                dumps_strict_json(
+                    {
+                        "type": "welcome",
+                        "player_id": player_id,
+                        "username": player.username,
+                        "tick": world.tick,
+                        "tick_rate": config.TICK_RATE,
+                        "movement": player.movement,
+                        "cells": [[cx, cz] for cx, cz in sorted(subscribed)],
+                        "players": full["players"],
+                        "npcs": full["npcs"],
+                        "objects": full["objects"],
+                    }
+                )
+            ),
+            timeout=config.WS_SEND_TIMEOUT_SECONDS,
         )
         sessions[ws] = session
+        session.start()
         print(f"Игрок {player.username} подключился.")
 
         slot_lock.release()
@@ -373,40 +388,47 @@ async def websocket_handler(request: web.Request) -> web.StreamResponse:
         rate_count = 0
         rate_limited = False
 
-        async for msg in ws:
-            if msg.type == web.WSMsgType.ERROR:
-                break
-            if msg.type != web.WSMsgType.TEXT:
-                continue
+        try:
+            async for msg in ws:
+                if msg.type == web.WSMsgType.ERROR:
+                    break
+                if msg.type != web.WSMsgType.TEXT:
+                    continue
 
-            now = loop.time()
-            if now - rate_window_start >= 1.0:
-                rate_window_start = now
-                rate_count = 0
-                rate_limited = False
-            if rate_count >= config.MAX_WS_MESSAGES_PER_SECOND:
-                if not rate_limited:
-                    rate_limited = True
-                    await _send_ws_error(ws, "rate_limited", "Слишком много сообщений")
-                continue
-            rate_count += 1
+                now = loop.time()
+                if now - rate_window_start >= 1.0:
+                    rate_window_start = now
+                    rate_count = 0
+                    rate_limited = False
+                if rate_count >= config.MAX_WS_MESSAGES_PER_SECOND:
+                    if not rate_limited:
+                        rate_limited = True
+                        await _send_ws_error(
+                            ws, "rate_limited", "Слишком много сообщений"
+                        )
+                    continue
+                rate_count += 1
 
-            try:
-                data = loads_strict_json(msg.data)
-            except InvalidMessage:
-                await _send_ws_error(ws, "invalid_json", "Некорректный JSON")
-                continue
-            if not isinstance(data, dict):
-                await _send_ws_error(ws, "invalid_message", "Ожидается JSON-объект")
-                continue
+                try:
+                    data = loads_strict_json(msg.data)
+                except InvalidMessage:
+                    await _send_ws_error(ws, "invalid_json", "Некорректный JSON")
+                    continue
+                if not isinstance(data, dict):
+                    await _send_ws_error(ws, "invalid_message", "Ожидается JSON-объект")
+                    continue
 
-            try:
-                await handle_message(world, session, data)
-            except (ValidationError, MessageValidationError) as exc:
-                await _send_ws_error(ws, "invalid_message", _format_error(exc))
-            except Exception:
-                traceback.print_exc()
-                await _send_ws_error(ws, "internal_error", "Ошибка обработки сообщения")
+                try:
+                    await handle_message(world, session, data)
+                except (ValidationError, MessageValidationError) as exc:
+                    await _send_ws_error(ws, "invalid_message", _format_error(exc))
+                except Exception:
+                    traceback.print_exc()
+                    await _send_ws_error(
+                        ws, "internal_error", "Ошибка обработки сообщения"
+                    )
+        except TimeoutError:
+            print(f"Игрок {player.username} отключён по receive-timeout.")
     finally:
         if session is not None and sessions.get(ws) is session:
             sessions.pop(ws, None)
@@ -423,5 +445,6 @@ async def websocket_handler(request: web.Request) -> web.StreamResponse:
                 slot_lock=slot_lock,
                 reservation=reservation,
                 lock_held=lock_held,
+                session=session,
             )
         )

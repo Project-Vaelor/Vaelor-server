@@ -1,6 +1,9 @@
+import asyncio
+import contextlib
+from collections import deque
 from dataclasses import dataclass, field
 
-from vaelor_server.config import KEYFRAME_EVERY
+from vaelor_server import config
 from vaelor_server.net.protocol import (
     CATEGORIES,
     diff,
@@ -11,6 +14,8 @@ from vaelor_server.net.protocol import (
 from vaelor_server.net.validation import dumps_strict_json
 from vaelor_server.state import WorldState
 
+STATE_MESSAGE_TYPES = {"delta", "snapshot"}
+
 
 @dataclass
 class Session:
@@ -19,19 +24,92 @@ class Session:
     subscribed: set = field(default_factory=set)
     last_sent: dict = field(default_factory=dict)
     owner: object | None = None
+    outbox: deque = field(default_factory=deque)
+    wake: asyncio.Event = field(default_factory=asyncio.Event)
+    closed: bool = False
+    sender_task: asyncio.Task | None = None
 
+    def start(self) -> None:
+        if self.sender_task is None:
+            self.sender_task = asyncio.create_task(self._send_loop())
 
-async def _send(session: Session, message: dict) -> bool:
-    try:
-        payload = dumps_strict_json(message)
-    except (TypeError, ValueError) as exc:
-        print(f"Пропущено некорректное исходящее сообщение: {exc}")
-        return False
-    try:
-        await session.ws.send_str(payload)
+    async def stop(self) -> None:
+        self.closed = True
+        self.wake.set()
+        if self.sender_task is not None:
+            self.sender_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self.sender_task
+            self.sender_task = None
+
+    def has_queued_state(self) -> bool:
+        return any(
+            message.get("type") in STATE_MESSAGE_TYPES for message in self.outbox
+        )
+
+    def enqueue(self, message: dict) -> bool:
+        if self.closed:
+            return False
+        msg_type = message.get("type")
+        if (
+            msg_type in STATE_MESSAGE_TYPES
+            and self.outbox
+            and self.outbox[-1].get("type") in STATE_MESSAGE_TYPES
+        ):
+            previous = self.outbox[-1]
+            old_events = previous.get("events")
+            if old_events:
+                merged = list(old_events) + list(message.get("events") or [])
+                limit = max(1, config.MAX_WORLD_EVENTS)
+                if len(merged) > limit:
+                    merged = merged[-limit:]
+                message = {**message, "events": merged}
+            self.outbox[-1] = message
+        else:
+            if len(self.outbox) >= config.WS_MAX_OUTBOX_MESSAGES:
+                self.closed = True
+                self.wake.set()
+                return False
+            self.outbox.append(message)
+        self.wake.set()
         return True
-    except Exception:
-        return False
+
+    async def _force_close(self) -> None:
+        if getattr(self.ws, "closed", False):
+            return
+        close = getattr(self.ws, "close", None)
+        if close is None:
+            return
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(
+                close(drain=False), timeout=config.WS_CLOSE_TIMEOUT_SECONDS
+            )
+
+    async def _send_loop(self) -> None:
+        while True:
+            if self.closed:
+                await self._force_close()
+                return
+            if not self.outbox:
+                self.wake.clear()
+                await self.wake.wait()
+                continue
+            message = self.outbox.popleft()
+            try:
+                payload = dumps_strict_json(message)
+            except (TypeError, ValueError) as exc:
+                print(f"Пропущено некорректное исходящее сообщение: {exc}")
+                continue
+            try:
+                await asyncio.wait_for(
+                    self.ws.send_str(payload),
+                    timeout=config.WS_SEND_TIMEOUT_SECONDS,
+                )
+            except Exception:
+                self.closed = True
+                self.wake.set()
+                await self._force_close()
+                return
 
 
 def _cells_payload(cells: set) -> list[list[int]]:
@@ -39,12 +117,14 @@ def _cells_payload(cells: set) -> list[list[int]]:
 
 
 async def broadcast_tick(world: WorldState, sessions: dict) -> None:
-    events = world.events
+    events = list(world.events)
     world.events = []
-    keyframe = world.tick % KEYFRAME_EVERY == 0
+    keyframe = world.tick % config.KEYFRAME_EVERY == 0
     grid = world.grid
 
     for session in list(sessions.values()):
+        if session.closed:
+            continue
         player = world.players.get(session.player_id)
         if player is None:
             continue
@@ -62,24 +142,21 @@ async def broadcast_tick(world: WorldState, sessions: dict) -> None:
                         removed[cat].append(key)
                         del session.last_sent[cat][key]
             session.subscribed -= left
-            ok = await _send(
-                session,
+            if not session.enqueue(
                 {
                     "type": "chunk_leave",
                     "tick": world.tick,
                     "cells": _cells_payload(left),
                     "removed": removed,
-                },
-            )
-            if not ok:
+                }
+            ):
                 continue
 
         if entered:
             chunk_entities = full_for_cells(world, entered)
             session.subscribed |= entered
             merge_entities(session.last_sent, chunk_entities)
-            ok = await _send(
-                session,
+            if not session.enqueue(
                 {
                     "type": "chunk_enter",
                     "tick": world.tick,
@@ -87,40 +164,38 @@ async def broadcast_tick(world: WorldState, sessions: dict) -> None:
                     "players": chunk_entities["players"],
                     "npcs": chunk_entities["npcs"],
                     "objects": chunk_entities["objects"],
-                },
-            )
-            if not ok:
+                }
+            ):
                 continue
 
         current = full_for_cells(world, session.subscribed)
+        pending_state = session.has_queued_state()
 
-        if keyframe:
-            ok = await _send(
-                session,
-                {
-                    "type": "snapshot",
-                    "tick": world.tick,
-                    "events": events,
-                    "players": current["players"],
-                    "npcs": current["npcs"],
-                    "objects": current["objects"],
-                },
-            )
-        else:
+        if not keyframe:
             delta = diff(session.last_sent, current)
-            if has_changes(delta) or events:
-                ok = await _send(
-                    session,
-                    {
-                        "type": "delta",
-                        "tick": world.tick,
-                        "events": events,
-                        **delta,
-                    },
-                )
-            else:
-                ok = True
+            if not has_changes(delta) and not events:
+                if not pending_state:
+                    session.last_sent = current
+                continue
+        else:
+            delta = None
 
-        if not ok:
-            continue
-        session.last_sent = current
+        if keyframe or pending_state:
+            message = {
+                "type": "snapshot",
+                "tick": world.tick,
+                "events": events,
+                "players": current["players"],
+                "npcs": current["npcs"],
+                "objects": current["objects"],
+            }
+        else:
+            message = {
+                "type": "delta",
+                "tick": world.tick,
+                "events": events,
+                **delta,
+            }
+
+        if session.enqueue(message):
+            session.last_sent = current
