@@ -26,6 +26,7 @@ from ..state import WorldState
 from ..timeutils import utcnow
 from .auth import account_by_token, authenticate_request
 from .login_limiter import LoginRateLimiter
+from .player_sessions import PlayerSessionRegistry
 from .validation import InvalidMessage, loads_strict_json
 
 logger = logging.getLogger(__name__)
@@ -244,11 +245,35 @@ async def delete_character_handler(request: web.Request) -> web.Response:
     except ValueError:
         return _bad_request("Bad character id")
 
+    world: WorldState = request.app["world"]
+    registry: PlayerSessionRegistry = request.app["player_registry"]
     async with UnitOfWork() as uow:
         character = await uow.characters.get_by_id(character_id)
         if character is None or character.account_id != account.id:
             return web.json_response({"error": "Персонаж не найден"}, status=404)
-        await uow.characters.delete(character)
+
+    player_id = str(character_id)
+    reservation = registry.reserve(player_id, world)
+    if reservation is None:
+        return web.json_response({"error": "Персонаж в игре"}, status=409)
+
+    slot_lock = registry.lock_for(player_id)
+    lock_held = False
+    try:
+        await slot_lock.acquire()
+        lock_held = True
+        async with UnitOfWork() as uow:
+            character = await uow.characters.get_by_id(character_id)
+            if character is None or character.account_id != account.id:
+                return web.json_response({"error": "Персонаж не найден"}, status=404)
+            await uow.characters.delete(character)
+    finally:
+        if lock_held:
+            registry.release(player_id, reservation)
+            slot_lock.release()
+        else:
+            registry.release(player_id, reservation)
+        registry.cleanup(player_id)
 
     return web.json_response({"ok": True}, status=200)
 

@@ -17,6 +17,7 @@ from ..schemas.messages import (
 from ..state import NpcState, PlayerState, WorldState
 from .auth import account_by_token, character_for_account
 from .broadcast import Session
+from .player_sessions import PlayerSessionRegistry
 from .protocol import full_for_cells
 from .validation import (
     InvalidMessage,
@@ -70,6 +71,56 @@ async def _save_character_position(player_id: str, player: PlayerState) -> None:
             )
     except Exception as exc:
         print(f"Не удалось сохранить позицию {player_id}: {exc}")
+
+
+async def _finish_session(
+    *,
+    ws,
+    registry: PlayerSessionRegistry,
+    player_id: str,
+    player: PlayerState | None,
+    slot_lock: asyncio.Lock,
+    reservation: object,
+    lock_held: bool,
+) -> None:
+    need_lock = player is not None or lock_held
+    lock_acquired = lock_held
+    if player is not None:
+        registry.mark_finishing(player_id, reservation)
+    try:
+        if need_lock:
+            if not lock_acquired:
+                await slot_lock.acquire()
+                lock_acquired = True
+            if player is not None:
+                await _save_character_position(player_id, player)
+    finally:
+        if lock_acquired:
+            registry.release(player_id, reservation)
+            slot_lock.release()
+        else:
+            registry.release(player_id, reservation)
+        registry.cleanup(player_id)
+        if not ws.closed:
+            with contextlib.suppress(Exception):
+                await ws.close()
+
+
+async def _run_cleanup(coro) -> None:
+    task = asyncio.ensure_future(coro)
+    cancelled = False
+    while not task.done():
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            if task.cancelled():
+                raise
+            cancelled = True
+    if task.cancelled():
+        raise asyncio.CancelledError
+    task.result()
+    if cancelled:
+        raise asyncio.CancelledError
 
 
 async def _handle_intent(
@@ -233,6 +284,7 @@ async def websocket_handler(request: web.Request) -> web.StreamResponse:
     app = request.app
     world: WorldState = app["world"]
     sessions: dict = app["sessions"]
+    registry: PlayerSessionRegistry = app["player_registry"]
 
     account = await account_by_token(request.headers.get("Authorization"))
     if account is None:
@@ -246,66 +298,81 @@ async def websocket_handler(request: web.Request) -> web.StreamResponse:
         return web.Response(status=400, text="Character required")
 
     player_id = str(character.id)
-    if player_id in world.players:
+    reservation = await registry.reserve_waiting(player_id, world)
+    if reservation is None:
         return web.Response(status=409, text="Character already in game")
 
     ws = web.WebSocketResponse(max_msg_size=config.MAX_WS_MESSAGE_BYTES)
-    await ws.prepare(request)
-
-    stored_pos = (
-        character.position_x,
-        character.position_y,
-        character.position_z,
-    )
-    if all(math.isfinite(value) for value in stored_pos) and stored_pos != (
-        0.0,
-        0.0,
-        0.0,
-    ):
-        position = stored_pos
-    else:
-        position = None
-    player = world.add_player(
-        player_id,
-        character.name,
-        account.access_level,
-        position=position,
-    )
-    subscribed = world.grid.subscriptions(world.grid.cell_of(player.x, player.z))
-    full = full_for_cells(world, subscribed)
-
-    session = Session(
-        ws=ws,
-        player_id=player_id,
-        subscribed=subscribed,
-        last_sent=full,
-    )
-
-    await ws.send_str(
-        dumps_strict_json(
-            {
-                "type": "welcome",
-                "player_id": player_id,
-                "username": player.username,
-                "tick": world.tick,
-                "tick_rate": config.TICK_RATE,
-                "movement": player.movement,
-                "cells": [[cx, cz] for cx, cz in sorted(subscribed)],
-                "players": full["players"],
-                "npcs": full["npcs"],
-                "objects": full["objects"],
-            }
-        )
-    )
-    sessions[ws] = session
-    print(f"Игрок {player.username} подключился.")
-
-    loop = asyncio.get_running_loop()
-    rate_window_start = loop.time()
-    rate_count = 0
-    rate_limited = False
+    slot_lock = registry.lock_for(player_id)
+    lock_held = False
+    player: PlayerState | None = None
+    session: Session | None = None
 
     try:
+        await ws.prepare(request)
+        await slot_lock.acquire()
+        lock_held = True
+
+        fresh = await character_for_account(account.id, character_id)
+        if fresh is None:
+            return ws
+
+        stored_pos = (
+            fresh.position_x,
+            fresh.position_y,
+            fresh.position_z,
+        )
+        if all(math.isfinite(value) for value in stored_pos) and stored_pos != (
+            0.0,
+            0.0,
+            0.0,
+        ):
+            position = stored_pos
+        else:
+            position = None
+        player = world.add_player(
+            player_id,
+            fresh.name,
+            account.access_level,
+            position=position,
+        )
+        subscribed = world.grid.subscriptions(world.grid.cell_of(player.x, player.z))
+        full = full_for_cells(world, subscribed)
+        session = Session(
+            ws=ws,
+            player_id=player_id,
+            subscribed=subscribed,
+            last_sent=full,
+            owner=reservation,
+        )
+
+        await ws.send_str(
+            dumps_strict_json(
+                {
+                    "type": "welcome",
+                    "player_id": player_id,
+                    "username": player.username,
+                    "tick": world.tick,
+                    "tick_rate": config.TICK_RATE,
+                    "movement": player.movement,
+                    "cells": [[cx, cz] for cx, cz in sorted(subscribed)],
+                    "players": full["players"],
+                    "npcs": full["npcs"],
+                    "objects": full["objects"],
+                }
+            )
+        )
+        sessions[ws] = session
+        print(f"Игрок {player.username} подключился.")
+
+        slot_lock.release()
+        lock_held = False
+
+        loop = asyncio.get_running_loop()
+        rate_window_start = loop.time()
+        rate_count = 0
+        rate_limited = False
+
         async for msg in ws:
             if msg.type == web.WSMsgType.ERROR:
                 break
@@ -341,7 +408,20 @@ async def websocket_handler(request: web.Request) -> web.StreamResponse:
                 traceback.print_exc()
                 await _send_ws_error(ws, "internal_error", "Ошибка обработки сообщения")
     finally:
-        sessions.pop(ws, None)
-        player = world.players.pop(player_id, None)
-        if player is not None:
-            await _save_character_position(player_id, player)
+        if session is not None and sessions.get(ws) is session:
+            sessions.pop(ws, None)
+        had_player = player is not None and world.players.get(player_id) is player
+        if had_player and player is not None:
+            registry.mark_finishing(player_id, reservation)
+            world.players.pop(player_id, None)
+        await _run_cleanup(
+            _finish_session(
+                ws=ws,
+                registry=registry,
+                player_id=player_id,
+                player=player if had_player else None,
+                slot_lock=slot_lock,
+                reservation=reservation,
+                lock_held=lock_held,
+            )
+        )

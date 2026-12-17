@@ -18,6 +18,7 @@ class Session:
     player_id: str
     subscribed: set = field(default_factory=set)
     last_sent: dict = field(default_factory=dict)
+    owner: object | None = None
 
 
 async def _send(session: Session, message: dict) -> bool:
