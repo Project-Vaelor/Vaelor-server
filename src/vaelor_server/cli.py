@@ -45,7 +45,7 @@ async def _create_account(args: argparse.Namespace) -> int:
             return 1
         account = await uow.accounts.create(
             username=username,
-            password=hash_password(password),
+            password=await asyncio.to_thread(hash_password, password),
             access_level=access_level,
         )
     print(f"Создан аккаунт {account.username!r} (id={account.id}).")
@@ -59,7 +59,10 @@ async def _set_password(args: argparse.Namespace) -> int:
         if account is None:
             print(f"Аккаунт {args.username!r} не найден", file=sys.stderr)
             return 1
-        await uow.accounts.update(account, password=hash_password(password))
+        await uow.accounts.update(
+            account,
+            password=await asyncio.to_thread(hash_password, password),
+        )
         revoked = 0
         if not args.no_revoke_sessions:
             revoked = await uow.sessions.revoke_all_for_account(account.id, utcnow())

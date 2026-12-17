@@ -12,6 +12,7 @@ from .net.http_api import (
     login_handler,
     logout_handler,
 )
+from .net.login_limiter import LoginRateLimiter
 from .net.loop import game_loop
 from .net.ws import websocket_handler
 from .state import WorldState
@@ -32,6 +33,7 @@ def create_app() -> web.Application:
     app = web.Application(client_max_size=config.MAX_HTTP_BODY_BYTES)
     app["world"] = WorldState(WorldGrid())
     app["sessions"] = {}
+    app["login_limiter"] = LoginRateLimiter()
 
     app.router.add_get("/ws", websocket_handler)
     app.router.add_post("/api/login", login_handler)

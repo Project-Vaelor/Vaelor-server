@@ -1,3 +1,4 @@
+import asyncio
 import os
 import secrets
 
@@ -39,7 +40,7 @@ async def seed_dev_account() -> None:
             return
         account = await uow.accounts.create(
             username=username,
-            password=hash_password(password),
+            password=await asyncio.to_thread(hash_password, password),
             access_level=access_level,
         )
         if await uow.characters.get_by_name(username) is None:

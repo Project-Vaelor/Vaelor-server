@@ -1,4 +1,6 @@
 import asyncio
+import logging
+import math
 import re
 
 from aiohttp import web
@@ -7,8 +9,11 @@ from pydantic import ValidationError
 from .. import config
 from ..database.models.characters import CharactersModel
 from ..database.security import (
+    DUMMY_PASSWORD_HASH,
     generate_session_token,
+    hash_password,
     hash_session_token,
+    needs_rehash,
     verify_password,
 )
 from ..database.uow import UnitOfWork
@@ -20,7 +25,10 @@ from ..schemas.messages import (
 from ..state import WorldState
 from ..timeutils import utcnow
 from .auth import account_by_token, authenticate_request
+from .login_limiter import LoginRateLimiter
 from .validation import InvalidMessage, loads_strict_json
+
+logger = logging.getLogger(__name__)
 
 NAME_RE = re.compile(r"^[A-Za-zА-Яа-яЁё0-9_]{2,32}$")
 
@@ -38,6 +46,14 @@ def _character_json(character: CharactersModel) -> dict:
 
 def _bad_request(message: str = "Некорректные данные запроса") -> web.Response:
     return web.json_response({"error": message}, status=400)
+
+
+def _rate_limited(retry_after: float) -> web.Response:
+    return web.json_response(
+        {"error": "Слишком много попыток входа. Повторите позже."},
+        status=429,
+        headers={"Retry-After": str(max(1, math.ceil(retry_after)))},
+    )
 
 
 async def _read_json_object(
@@ -66,12 +82,47 @@ async def login_handler(request: web.Request) -> web.Response:
     except ValidationError:
         return _bad_request()
 
+    limiter: LoginRateLimiter = request.app["login_limiter"]
+    client_ip = request.remote or "unknown"
+    username = payload.username
+
+    retry_after = limiter.check(client_ip, username)
+    if retry_after > 0:
+        logger.warning(
+            "login rate limited: username=%r ip=%s retry_after=%.2fs",
+            username,
+            client_ip,
+            retry_after,
+        )
+        return _rate_limited(retry_after)
+
+    delay = limiter.backoff_delay(client_ip, username)
+    if delay > 0:
+        await asyncio.sleep(delay)
+
     async with UnitOfWork() as uow:
-        account = await uow.accounts.get_by_username(payload.username)
-        if account is None or not await asyncio.to_thread(
-            verify_password, payload.password, account.password
-        ):
+        account = await uow.accounts.get_by_username(username)
+        stored_hash = account.password if account is not None else DUMMY_PASSWORD_HASH
+        password_ok = await asyncio.to_thread(
+            verify_password, payload.password, stored_hash
+        )
+        if account is None or not password_ok:
+            failures = limiter.record_failure(client_ip, username)
+            logger.warning(
+                "login failed: username=%r ip=%s reason=%s failures=%d",
+                username,
+                client_ip,
+                "unknown_user" if account is None else "invalid_password",
+                failures,
+            )
             return web.json_response({"error": "Неверный логин или пароль"}, status=401)
+
+        limiter.record_success(client_ip, username)
+
+        if needs_rehash(account.password):
+            upgraded_hash = await asyncio.to_thread(hash_password, payload.password)
+            await uow.accounts.update(account, password=upgraded_hash)
+            logger.info("login password hash upgraded: username=%r", username)
 
         token = generate_session_token()
         now = utcnow()
