@@ -1,5 +1,6 @@
 import math
 
+from .. import config
 from ..config import PLAYER_HALF_HEIGHT, PLAYER_RADIUS
 from ..state import PlayerState
 from ..world.grid import WorldGrid
@@ -104,7 +105,7 @@ def _resolve_horizontal(
 
 
 def _support_height(
-    ny: float, nx: float, nz: float, colliders: list[dict], prev_feet: float
+    nx: float, nz: float, colliders: list[dict], prev_feet: float
 ) -> float | None:
     best: float | None = None
     for collider in colliders:
@@ -126,16 +127,29 @@ def _support_height(
     return best
 
 
-def step_player(p: PlayerState, grid: WorldGrid, dt: float) -> None:
-    if not p.intents:
-        return
-    seq, move_x, move_z, jump = p.intents.popleft()
-    p.last_seq = seq
-    if not (math.isfinite(move_x) and math.isfinite(move_z)):
-        return
-    p.move_x = move_x
-    p.move_z = move_z
-    p.pending_jump = False
+def step_player(
+    p: PlayerState, grid: WorldGrid, dt: float, tick: int | None = None
+) -> None:
+    p.movement = grid.movement_at(p.x, p.z, config.DEFAULT_MOVEMENT)
+
+    move_x = 0.0
+    move_z = 0.0
+    jump = False
+    if p.intents:
+        intent = p.intents.popleft()
+        seq, move_x, move_z, jump = intent[:4]
+        received_tick = intent[4] if len(intent) > 4 else None
+        p.last_seq = max(p.last_seq, seq)
+        expired = (
+            tick is not None
+            and received_tick is not None
+            and tick - received_tick > config.MAX_INTENT_AGE_TICKS
+        )
+        if expired or not (math.isfinite(move_x) and math.isfinite(move_z)):
+            move_x = 0.0
+            move_z = 0.0
+            jump = False
+    jump = bool(jump)
 
     m = p.movement
     speed = float(m.get("speed", 5.0))
@@ -185,7 +199,7 @@ def step_player(p: PlayerState, grid: WorldGrid, dt: float) -> None:
     colliders = _colliders_near(grid, nx, nz)
     chunk = grid.chunk_at(nx, nz)
     support = chunk.height_at(nx, nz) if chunk is not None else None
-    prop_support = _support_height(ny, nx, nz, colliders, prev_feet)
+    prop_support = _support_height(nx, nz, colliders, prev_feet)
     if prop_support is not None:
         support = prop_support if support is None else max(support, prop_support)
     if support is None:

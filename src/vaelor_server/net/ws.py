@@ -149,10 +149,18 @@ async def _handle_intent(
         return
     if player.intents and seq <= player.intents[-1][0]:
         return
+
+    received_tick = world.tick
+    while (
+        player.intents
+        and received_tick - player.intents[0][4] > config.MAX_INTENT_AGE_TICKS
+    ):
+        dropped = player.intents.popleft()
+        player.last_seq = max(player.last_seq, dropped[0])
     if len(player.intents) >= config.MAX_QUEUED_INTENTS:
         dropped = player.intents.popleft()
         player.last_seq = max(player.last_seq, dropped[0])
-    player.intents.append((seq, mx, mz, message.jump))
+    player.intents.append((seq, mx, mz, message.jump, received_tick))
 
 
 async def _handle_chat(

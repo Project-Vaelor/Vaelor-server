@@ -19,9 +19,6 @@ class PlayerState:
     vz: float = 0.0
     yaw: float = 0.0
     on_ground: bool = False
-    move_x: float = 0.0
-    move_z: float = 0.0
-    pending_jump: bool = False
     last_seq: int = 0
     intents: deque = field(default_factory=deque)
     movement: dict = field(default_factory=lambda: dict(DEFAULT_MOVEMENT))
