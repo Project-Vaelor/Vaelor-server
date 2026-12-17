@@ -143,7 +143,30 @@ class WorldState:
         self.players[player_id] = player
         return player
 
-    def emit(self, event: dict) -> None:
+    def emit(
+        self,
+        event: dict,
+        *,
+        target_player_id: str | None = None,
+        position: tuple[float, float, float] | None = None,
+        radius: float | None = None,
+        cell: tuple[int, int] | None = None,
+    ) -> None:
+        route: dict = {}
+        if target_player_id is not None:
+            route["target_player_id"] = str(target_player_id)
+        if position is not None:
+            route["position"] = (
+                float(position[0]),
+                float(position[1]),
+                float(position[2]),
+            )
+        if radius is not None:
+            route["radius"] = float(radius)
+        if cell is not None:
+            route["cell"] = (int(cell[0]), int(cell[1]))
+        if route:
+            event = {**event, "_route": route}
         limit = max(1, config.MAX_WORLD_EVENTS)
         overflow = len(self.events) - limit + 1
         if overflow > 0:

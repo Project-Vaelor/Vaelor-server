@@ -24,6 +24,7 @@ uv run vaelor-server
 | `VAELOR_DEV_USERNAME` | `dev` | Имя dev-аккаунта |
 | `VAELOR_DEV_PASSWORD` | генерируется | Пароль dev-аккаунта |
 | `VAELOR_DEV_ACCESS_LEVEL` | `1` (player) | Уровень доступа dev-аккаунта (`1`, `2`, `3`) |
+| `VAELOR_AOI_RADIUS` | `48.0` | Радиус зоны интереса (AOI) для сущностей и событий (метры) |
 | `VAELOR_AUTOSAVE_INTERVAL_SECONDS` | `15` | Интервал периодического autosave позиций |
 | `VAELOR_SAVE_RETRY_ATTEMPTS` | `3` | Число попыток сохранения позиции |
 | `VAELOR_SQLITE_BUSY_TIMEOUT_MS` | `5000` | `busy_timeout` SQLite в миллисекундах |
@@ -100,6 +101,17 @@ uv run vaelor-server-admin set-password --username fazzyt
 uv run alembic upgrade head
 uv run alembic revision --autogenerate -m "название"
 ```
+
+## AOI, события и роли
+
+- Зона интереса (AOI) ограничивает видимых игроков/NPC/объекты и адресные
+  события радиусом `VAELOR_AOI_RADIUS` (по умолчанию 48 м) вокруг игрока.
+- `interact_error` и `interact_success` доставляются только участнику;
+  обычный чат — игрокам в AOI; системные сообщения `/spawn` — только автору
+  команды с `role="system"`, `username="server"`.
+- Роли: `player` (1), `moderator` (2), `gm` (3).
+- NPC, созданные через `/spawn`, существуют в памяти до перезапуска сервера и
+  в БД не сохраняются.
 
 ## Хранение позиций и SQLite
 

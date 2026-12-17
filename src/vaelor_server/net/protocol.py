@@ -1,7 +1,22 @@
+from .. import config
 from ..config import ROLE_TITLE
 from ..state import NpcState, ObjectState, PlayerState, WorldState
 
 CATEGORIES = ("players", "npcs", "objects")
+
+
+def in_aoi(
+    x: float,
+    z: float,
+    origin: tuple[float, float, float] | None,
+    radius: float | None = None,
+) -> bool:
+    if origin is None:
+        return True
+    max_radius = config.AOI_RADIUS if radius is None else radius
+    dx = x - origin[0]
+    dz = z - origin[2]
+    return dx * dx + dz * dz <= max_radius * max_radius
 
 
 def player_entity(p: PlayerState) -> dict:
@@ -29,18 +44,24 @@ def object_entity(o: ObjectState) -> dict:
     return {"x": o.x, "y": o.y, "z": o.z, "active": o.active}
 
 
-def full_for_cells(world: WorldState, cells: set) -> dict:
+def full_for_cells(
+    world: WorldState,
+    cells: set,
+    origin: tuple[float, float, float] | None = None,
+    radius: float | None = None,
+) -> dict:
     grid = world.grid
     result = {cat: {} for cat in CATEGORIES}
+    max_radius = config.AOI_RADIUS if radius is None else radius
 
     for pid, p in world.players.items():
-        if grid.cell_of(p.x, p.z) in cells:
+        if grid.cell_of(p.x, p.z) in cells and in_aoi(p.x, p.z, origin, max_radius):
             result["players"][pid] = player_entity(p)
     for nid, n in world.npcs.items():
-        if grid.cell_of(n.x, n.z) in cells:
+        if grid.cell_of(n.x, n.z) in cells and in_aoi(n.x, n.z, origin, max_radius):
             result["npcs"][nid] = npc_entity(n)
     for oid, o in world.objects.items():
-        if grid.cell_of(o.x, o.z) in cells:
+        if grid.cell_of(o.x, o.z) in cells and in_aoi(o.x, o.z, origin, max_radius):
             result["objects"][oid] = object_entity(o)
 
     return result

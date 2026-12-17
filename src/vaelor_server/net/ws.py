@@ -160,7 +160,8 @@ async def _handle_chat(
                     "type": "interact_error",
                     "player_id": session.player_id,
                     "message": "Недостаточно прав",
-                }
+                },
+                target_player_id=session.player_id,
             )
             return
         parts = text.split()
@@ -176,11 +177,13 @@ async def _handle_chat(
                 world.emit(
                     {
                         "type": "interact_error",
+                        "player_id": session.player_id,
                         "message": (
                             "Использование: /spawn <id> <x> <y> <z> "
                             "с конечными координатами"
                         ),
-                    }
+                    },
+                    target_player_id=session.player_id,
                 )
                 return
             world.npcs[command.npc_id] = NpcState(
@@ -194,29 +197,39 @@ async def _handle_chat(
                     "type": "chat_message",
                     "player_id": "server",
                     "username": "server",
+                    "role": "system",
                     "text": f"NPC {command.npc_id} заспавнен",
-                }
+                },
+                target_player_id=session.player_id,
             )
             return
         world.emit(
             {
                 "type": "interact_error",
+                "player_id": session.player_id,
                 "message": "Использование: /spawn <id> <x> <y> <z>",
-            }
+            },
+            target_player_id=session.player_id,
         )
         return
 
-    world.emit(
-        {
-            "type": "chat_message",
-            "role": config.ROLE_TITLE.get(player.access_level, "")
-            if player is not None
-            else "",
-            "player_id": session.player_id,
-            "username": player.username if player is not None else "server",
-            "text": text,
-        }
-    )
+    event = {
+        "type": "chat_message",
+        "role": config.ROLE_TITLE.get(player.access_level, "")
+        if player is not None
+        else "",
+        "player_id": session.player_id,
+        "username": player.username if player is not None else "server",
+        "text": text,
+    }
+    if player is not None:
+        world.emit(
+            event,
+            position=player.pos,
+            radius=config.AOI_RADIUS,
+        )
+    else:
+        world.emit(event)
 
 
 async def _handle_interact(
@@ -231,7 +244,8 @@ async def _handle_interact(
                 "type": "interact_error",
                 "player_id": session.player_id,
                 "message": "Объект не найден или неактивен",
-            }
+            },
+            target_player_id=session.player_id,
         )
         return
     if player is None:
@@ -244,7 +258,8 @@ async def _handle_interact(
                 "type": "interact_error",
                 "player_id": session.player_id,
                 "message": "Слишком далеко",
-            }
+            },
+            target_player_id=session.player_id,
         )
         return
 
@@ -255,7 +270,8 @@ async def _handle_interact(
             "object_id": obj.id,
             "player_id": session.player_id,
             "message": "Древний алтарь активируется. Вы чувствуете холод.",
-        }
+        },
+        target_player_id=session.player_id,
     )
 
 
@@ -333,7 +349,9 @@ async def websocket_handler(request: web.Request) -> web.StreamResponse:
             position=position,
         )
         subscribed = world.grid.subscriptions(world.grid.cell_of(player.x, player.z))
-        full = full_for_cells(world, subscribed)
+        full = full_for_cells(
+            world, subscribed, origin=player.pos, radius=config.AOI_RADIUS
+        )
         session = Session(
             ws=ws,
             player_id=player_id,

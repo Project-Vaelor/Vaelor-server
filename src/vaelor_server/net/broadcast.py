@@ -9,6 +9,7 @@ from vaelor_server.net.protocol import (
     diff,
     full_for_cells,
     has_changes,
+    in_aoi,
     merge_entities,
 )
 from vaelor_server.net.validation import dumps_strict_json
@@ -116,8 +117,33 @@ def _cells_payload(cells: set) -> list[list[int]]:
     return [[cx, cz] for cx, cz in sorted(cells)]
 
 
+def _public_event(event: dict) -> dict:
+    return {key: value for key, value in event.items() if key != "_route"}
+
+
+def _event_visible_to(event: dict, session: Session, player: object, grid) -> bool:
+    route = event.get("_route")
+    if not isinstance(route, dict):
+        return True
+    target = route.get("target_player_id")
+    if target is not None and str(target) != session.player_id:
+        return False
+    cell = route.get("cell")
+    if cell is not None and grid.cell_of(player.x, player.z) != tuple(cell):
+        return False
+    position = route.get("position")
+    if position is None:
+        return True
+    return in_aoi(
+        player.x,
+        player.z,
+        tuple(position),
+        route.get("radius"),
+    )
+
+
 async def broadcast_tick(world: WorldState, sessions: dict) -> None:
-    events = list(world.events)
+    raw_events = list(world.events)
     world.events = []
     keyframe = world.tick % config.KEYFRAME_EVERY == 0
     grid = world.grid
@@ -128,6 +154,13 @@ async def broadcast_tick(world: WorldState, sessions: dict) -> None:
         player = world.players.get(session.player_id)
         if player is None:
             continue
+        events = [
+            _public_event(event)
+            for event in raw_events
+            if _event_visible_to(event, session, player, grid)
+        ]
+        origin = player.pos
+        radius = config.AOI_RADIUS
 
         desired = grid.subscriptions(grid.cell_of(player.x, player.z))
         left = session.subscribed - desired
@@ -153,7 +186,9 @@ async def broadcast_tick(world: WorldState, sessions: dict) -> None:
                 continue
 
         if entered:
-            chunk_entities = full_for_cells(world, entered)
+            chunk_entities = full_for_cells(
+                world, entered, origin=origin, radius=radius
+            )
             session.subscribed |= entered
             merge_entities(session.last_sent, chunk_entities)
             if not session.enqueue(
@@ -168,7 +203,9 @@ async def broadcast_tick(world: WorldState, sessions: dict) -> None:
             ):
                 continue
 
-        current = full_for_cells(world, session.subscribed)
+        current = full_for_cells(
+            world, session.subscribed, origin=origin, radius=radius
+        )
         pending_state = session.has_queued_state()
 
         if not keyframe:

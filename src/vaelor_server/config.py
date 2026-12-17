@@ -6,6 +6,7 @@ CELL_SIZE = 32.0
 TICK_RATE = 60
 KEYFRAME_EVERY = 60
 SUBSCRIBE_RADIUS = 1
+AOI_RADIUS = float(os.getenv("VAELOR_AOI_RADIUS", "48.0"))
 
 PLAYER_RADIUS = 0.4
 PLAYER_HALF_HEIGHT = 0.9
@@ -77,5 +78,5 @@ ACCESS_GM = 3
 ROLE_TITLE = {
     1: "player",
     2: "moderator",
-    3: "observer",
+    3: "gm",
 }
