@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 
 from aiohttp import WSMsgType, web
 
@@ -186,3 +187,27 @@ async def test_idle_connection_is_dropped_by_receive_timeout(client, monkeypatch
         timeout=2.0,
     )
     await ws.close()
+
+
+async def test_websocket_handler_returns_response_on_close(client, caplog):
+    caplog.set_level(logging.ERROR)
+    ws, _, character, _ = await _connect(client, "closer9")
+    app = client.server.app
+    world = app["world"]
+    sessions = app["sessions"]
+    player_id = str(character.id)
+
+    await ws.close()
+    await _wait_until(
+        lambda: (
+            player_id not in world.players
+            and not sessions
+            and not app["player_registry"].is_reserved(player_id)
+        )
+    )
+    await asyncio.sleep(0.05)
+    assert "Missing return statement on request handler" not in caplog.text
+    assert (
+        "AttributeError: 'NoneType' object has no attribute 'prepare'"
+        not in caplog.text
+    )

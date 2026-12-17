@@ -433,3 +433,4 @@ async def websocket_handler(request: web.Request) -> web.StreamResponse:
                 session=session,
             )
         )
+    return ws
