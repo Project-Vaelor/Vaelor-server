@@ -5,6 +5,7 @@ import re
 
 from aiohttp import web
 from pydantic import ValidationError
+from sqlalchemy.exc import IntegrityError
 
 from .. import config
 from ..database.models.characters import CharactersModel
@@ -210,24 +211,39 @@ async def create_character_handler(request: web.Request) -> web.Response:
     if not NAME_RE.fullmatch(name):
         return _bad_request("Имя: 2–32 символа, буквы, цифры и подчёркивание")
 
-    async with UnitOfWork() as uow:
-        count = await uow.characters.count_by_account(account.id)
-        if count >= config.MAX_CHARACTERS_PER_ACCOUNT:
-            return web.json_response(
-                {"error": "Достигнут лимит персонажей на аккаунте"}, status=409
+    locks: dict[int, asyncio.Lock] = request.app["character_creation_locks"]
+    lock = locks.setdefault(account.id, asyncio.Lock())
+    world: WorldState = request.app["world"]
+
+    async with lock:
+        try:
+            async with UnitOfWork() as uow:
+                count = await uow.characters.count_by_account(account.id)
+                if count >= config.MAX_CHARACTERS_PER_ACCOUNT:
+                    return web.json_response(
+                        {"error": "Достигнут лимит персонажей на аккаунте"},
+                        status=409,
+                    )
+                if await uow.characters.get_by_name(name) is not None:
+                    return web.json_response(
+                        {"error": "Имя персонажа уже занято"}, status=409
+                    )
+                x, y, z = world.spawn_pos()
+                character = await uow.characters.create(
+                    account_id=account.id,
+                    name=name,
+                    level=1,
+                    position_x=x,
+                    position_y=y,
+                    position_z=z,
+                )
+        except IntegrityError:
+            logger.warning(
+                "Конфликт при создании персонажа: account=%s name=%r",
+                account.id,
+                name,
             )
-        if await uow.characters.get_by_name(name) is not None:
             return web.json_response({"error": "Имя персонажа уже занято"}, status=409)
-        world: WorldState = request.app["world"]
-        x, y, z = world.spawn_pos()
-        character = await uow.characters.create(
-            account_id=account.id,
-            name=name,
-            level=1,
-            position_x=x,
-            position_y=y,
-            position_z=z,
-        )
 
     return web.json_response({"character": _character_json(character)}, status=201)
 

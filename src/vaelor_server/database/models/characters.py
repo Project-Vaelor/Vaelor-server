@@ -12,6 +12,7 @@ class CharactersModel(BaseModel):
         ForeignKey("Accounts.id", ondelete="CASCADE"), index=True
     )
     name: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    name_key: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     level: Mapped[int] = mapped_column(Integer, default=1)
 
     position_x: Mapped[float] = mapped_column(

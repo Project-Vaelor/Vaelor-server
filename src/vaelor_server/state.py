@@ -1,3 +1,4 @@
+import math
 from collections import deque
 from dataclasses import dataclass, field
 
@@ -99,6 +100,27 @@ class WorldState:
         pos = spawns[self._spawn_cursor % len(spawns)]
         self._spawn_cursor += 1
         return pos
+
+    def validated_position(
+        self, position: tuple[float, float, float] | None
+    ) -> tuple[float, float, float] | None:
+        if position is None:
+            return None
+        x, y, z = position
+        if not all(math.isfinite(value) for value in (x, y, z)):
+            return None
+        chunk = self.grid.chunk_at(x, z)
+        if chunk is None:
+            return None
+        height = chunk.height_at(x, z)
+        if height is None:
+            return None
+        ground_y = height + config.PLAYER_HALF_HEIGHT
+        if y < ground_y - 0.05:
+            return None
+        if y > ground_y + config.MAX_SAVED_Y_ABOVE_GROUND:
+            return None
+        return x, y, z
 
     def add_player(
         self,

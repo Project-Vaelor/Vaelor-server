@@ -24,6 +24,9 @@ uv run vaelor-server
 | `VAELOR_DEV_USERNAME` | `dev` | Имя dev-аккаунта |
 | `VAELOR_DEV_PASSWORD` | генерируется | Пароль dev-аккаунта |
 | `VAELOR_DEV_ACCESS_LEVEL` | `1` (player) | Уровень доступа dev-аккаунта (`1`, `2`, `3`) |
+| `VAELOR_AUTOSAVE_INTERVAL_SECONDS` | `15` | Интервал периодического autosave позиций |
+| `VAELOR_SAVE_RETRY_ATTEMPTS` | `3` | Число попыток сохранения позиции |
+| `VAELOR_SQLITE_BUSY_TIMEOUT_MS` | `5000` | `busy_timeout` SQLite в миллисекундах |
 
 ## Аккаунты
 
@@ -97,6 +100,17 @@ uv run vaelor-server-admin set-password --username fazzyt
 uv run alembic upgrade head
 uv run alembic revision --autogenerate -m "название"
 ```
+
+## Хранение позиций и SQLite
+
+- Позиции игроков сохраняются периодически (`VAELOR_AUTOSAVE_INTERVAL_SECONDS`)
+  и при штатном shutdown; ошибки записи повторяются
+  (`VAELOR_SAVE_RETRY_ATTEMPTS`).
+- При входе сохранённая позиция проверяется: конечные координаты, существующий
+  чанк и допустимая высота относительно земли; иначе игрок спавнится заново.
+- SQLite работает с `PRAGMA foreign_keys=ON`, `journal_mode=WAL` и
+  `busy_timeout`; имена персонажей уникальны регистронезависимо (включая
+  кириллицу) через нормализованный `name_key`.
 
 ## Аутентификация
 

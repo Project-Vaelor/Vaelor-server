@@ -7,7 +7,7 @@ from aiohttp import web
 from pydantic import ValidationError
 
 from .. import config
-from ..database.uow import UnitOfWork
+from ..persistence import save_character_position
 from ..schemas.messages import (
     ChatMessage,
     IntentMessage,
@@ -54,23 +54,7 @@ async def _send_ws_error(ws: web.WebSocketResponse, code: str, message: str) -> 
 
 
 async def _save_character_position(player_id: str, player: PlayerState) -> None:
-    if not player_id.isdigit():
-        return
-    if not all(math.isfinite(value) for value in player.pos):
-        return
-    try:
-        async with UnitOfWork() as uow:
-            character = await uow.characters.get_by_id(int(player_id))
-            if character is None:
-                return
-            await uow.characters.update(
-                character,
-                position_x=player.x,
-                position_y=player.y,
-                position_z=player.z,
-            )
-    except Exception as exc:
-        print(f"Не удалось сохранить позицию {player_id}: {exc}")
+    await save_character_position(player_id, player)
 
 
 async def _finish_session(
@@ -341,14 +325,7 @@ async def websocket_handler(request: web.Request) -> web.StreamResponse:
             fresh.position_y,
             fresh.position_z,
         )
-        if all(math.isfinite(value) for value in stored_pos) and stored_pos != (
-            0.0,
-            0.0,
-            0.0,
-        ):
-            position = stored_pos
-        else:
-            position = None
+        position = world.validated_position(stored_pos)
         player = world.add_player(
             player_id,
             fresh.name,
