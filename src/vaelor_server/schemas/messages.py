@@ -50,3 +50,9 @@ class SpawnCommand(StrictMessage):
     x: float = Field(ge=-config.MAX_WORLD_COORD, le=config.MAX_WORLD_COORD)
     y: float = Field(ge=-config.MAX_WORLD_COORD, le=config.MAX_WORLD_COORD)
     z: float = Field(ge=-config.MAX_WORLD_COORD, le=config.MAX_WORLD_COORD)
+
+
+class TeleportCommand(StrictMessage):
+    x: float = Field(ge=-config.MAX_WORLD_COORD, le=config.MAX_WORLD_COORD)
+    y: float = Field(ge=-config.MAX_WORLD_COORD, le=config.MAX_WORLD_COORD)
+    z: float = Field(ge=-config.MAX_WORLD_COORD, le=config.MAX_WORLD_COORD)

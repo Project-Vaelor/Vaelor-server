@@ -6,14 +6,16 @@ import traceback
 from aiohttp import web
 from pydantic import ValidationError
 
-from .. import config
-from ..persistence import save_character_position
-from ..schemas.messages import (
+from vaelor_server.schemas.messages import (
     ChatMessage,
     IntentMessage,
     InteractRequest,
     SpawnCommand,
+    TeleportCommand,
 )
+
+from .. import config
+from ..persistence import save_character_position
 from ..state import NpcState, PlayerState, WorldState
 from .auth import account_by_token, character_for_account
 from .broadcast import Session
@@ -208,6 +210,64 @@ async def _handle_chat(
                 "type": "interact_error",
                 "player_id": session.player_id,
                 "message": "Использование: /spawn <id> <x> <y> <z>",
+            },
+            target_player_id=session.player_id,
+        )
+        return
+
+    if text.startswith("/tp"):
+        if player is None or player.access_level < config.ACCESS_GM:
+            world.emit(
+                {
+                    "type": "interact_error",
+                    "player_id": session.player_id,
+                    "message": "Недостаточно прав",
+                },
+                target_player_id=session.player_id,
+            )
+            return
+        parts = text.split()
+        if len(parts) == 4:
+            try:
+                command = TeleportCommand(
+                    x=float(parts[1]),
+                    y=float(parts[2]),
+                    z=float(parts[3]),
+                )
+            except (ValueError, ValidationError):
+                world.emit(
+                    {
+                        "type": "interact_error",
+                        "player_id": session.player_id,
+                        "message": (
+                            "Использование: /tp <x> <y> <z> с конечными координатами"
+                        ),
+                    },
+                    target_player_id=session.player_id,
+                )
+                return
+            player = world.players[session.player_id]
+
+            player.x = command.x
+            player.y = command.y
+            player.z = command.z
+
+            world.emit(
+                {
+                    "type": "chat_message",
+                    "player_id": "server",
+                    "username": "server",
+                    "role": "system",
+                    "text": f"Игрок {player.username} телепортирован в {command.x},{command.y},{command.z},",
+                },
+                target_player_id=session.player_id,
+            )
+            return
+        world.emit(
+            {
+                "type": "interact_error",
+                "player_id": session.player_id,
+                "message": "Использование: /tp <x> <y> <z>",
             },
             target_player_id=session.player_id,
         )
