@@ -224,3 +224,5 @@ __marimo__/
 
 database.db
 database.db-journal
+database.db-shm
+database.db-wal
