@@ -73,10 +73,10 @@ LOGIN_LIMITER_MAX_ENTRIES = 10_000
 
 ACCESS_PLAYER = 1
 ACCESS_MODERATOR = 2
-ACCESS_GM = 3
+ACCESS_OBSERVER = 3
 
 ROLE_TITLE = {
     1: "player",
     2: "moderator",
-    3: "gm",
+    3: "observer",
 }

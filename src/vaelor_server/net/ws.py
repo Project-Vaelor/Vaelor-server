@@ -156,7 +156,7 @@ async def _handle_chat(
     player = world.players.get(session.player_id)
 
     if text.startswith("/spawn"):
-        if player is None or player.access_level < config.ACCESS_GM:
+        if player is None or player.access_level < config.ACCESS_OBSERVER:
             world.emit(
                 {
                     "type": "interact_error",
@@ -216,7 +216,7 @@ async def _handle_chat(
         return
 
     if text.startswith("/tp"):
-        if player is None or player.access_level < config.ACCESS_GM:
+        if player is None or player.access_level < config.ACCESS_OBSERVER:
             world.emit(
                 {
                     "type": "interact_error",
@@ -323,16 +323,33 @@ async def _handle_interact(
         )
         return
 
-    obj.active = False
-    world.emit(
-        {
-            "type": "interact_success",
-            "object_id": obj.id,
-            "player_id": session.player_id,
-            "message": "Древний алтарь активируется. Вы чувствуете холод.",
-        },
-        target_player_id=session.player_id,
-    )
+    if obj.id == "shrine_01":
+        obj.active = False
+        world.emit(
+            {
+                "type": "interact_success",
+                "object_id": obj.id,
+                "player_id": session.player_id,
+                "message": "Древний алтарь активируется. Вы чувствуете холод.",
+            },
+            target_player_id=session.player_id,
+        )
+        return
+
+    if obj.id == "portal_to_main":
+        player.x = 0.0
+        player.y = 0.0
+        player.z = 0.0
+        world.emit(
+            {
+                "type": "interact_success",
+                "object_id": obj.id,
+                "player_id": session.player_id,
+                "message": "Телепорт на спавн",
+            },
+            target_player_id=session.player_id,
+        )
+        return
 
 
 async def handle_message(world: WorldState, session: Session, data: dict) -> None:

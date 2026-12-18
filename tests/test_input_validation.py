@@ -147,7 +147,9 @@ async def test_ws_malformed_and_nonfinite_messages_do_not_crash_or_poison(client
 
 
 async def test_spawn_rejects_nonfinite_and_out_of_range_coordinates(client):
-    ws, _, _, _ = await _connect_ws(client, "gmspawn", access_level=config.ACCESS_GM)
+    ws, _, _, _ = await _connect_ws(
+        client, "observerspawn", access_level=config.ACCESS_OBSERVER
+    )
     world = client.server.app["world"]
 
     for coords in (

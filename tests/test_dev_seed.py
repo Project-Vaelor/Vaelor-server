@@ -1,4 +1,4 @@
-from vaelor_server.config import ACCESS_GM, ACCESS_PLAYER
+from vaelor_server.config import ACCESS_OBSERVER, ACCESS_PLAYER
 from vaelor_server.database.seed import seed_dev_account
 from vaelor_server.database.uow import UnitOfWork
 
@@ -24,7 +24,7 @@ async def test_hardcoded_default_accounts_are_not_created(monkeypatch):
     assert len(accounts) == 1
     assert accounts[0].username not in {"fazzyt", "test"}
     assert accounts[0].access_level == ACCESS_PLAYER
-    assert accounts[0].access_level != ACCESS_GM
+    assert accounts[0].access_level != ACCESS_OBSERVER
 
 
 async def test_dev_account_uses_env_credentials(monkeypatch):

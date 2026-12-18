@@ -4,7 +4,7 @@ import getpass
 import os
 import sys
 
-from vaelor_server.config import ACCESS_GM, ACCESS_PLAYER
+from vaelor_server.config import ACCESS_OBSERVER, ACCESS_PLAYER
 from vaelor_server.database.security import hash_password
 from vaelor_server.database.uow import UnitOfWork
 from vaelor_server.timeutils import utcnow
@@ -37,7 +37,7 @@ async def _create_account(args: argparse.Namespace) -> int:
         print("Имя аккаунта не может быть пустым", file=sys.stderr)
         return 1
     password = _resolve_password(args.password)
-    access_level = ACCESS_GM if args.admin else ACCESS_PLAYER
+    access_level = ACCESS_OBSERVER if args.admin else ACCESS_PLAYER
 
     async with UnitOfWork() as uow:
         if await uow.accounts.get_by_username(username) is not None:
@@ -116,7 +116,7 @@ def build_parser() -> argparse.ArgumentParser:
     create.add_argument(
         "--admin",
         action="store_true",
-        help="Выдать максимальный уровень доступа (GM)",
+        help="Выдать максимальный уровень доступа (observer)",
     )
     create.set_defaults(func=_create_account)
 

@@ -18,11 +18,11 @@ def _event_texts(events: list[dict]) -> list[str]:
 
 
 def test_role_model_is_unified():
-    assert config.ROLE_TITLE == {1: "player", 2: "moderator", 3: "gm"}
+    assert config.ROLE_TITLE == {1: "player", 2: "moderator", 3: "observer"}
     for level, expected in (
         (config.ACCESS_PLAYER, "player"),
         (config.ACCESS_MODERATOR, "moderator"),
-        (config.ACCESS_GM, "gm"),
+        (config.ACCESS_OBSERVER, "observer"),
     ):
         assert (
             player_entity(PlayerState(id="1", access_level=level))["role"] == expected
@@ -120,11 +120,13 @@ async def test_aoi_filters_entities_and_routes_events(monkeypatch):
 async def test_spawn_errors_are_addressed_and_success_is_system_message(monkeypatch):
     monkeypatch.setattr(config, "AOI_RADIUS", 10.0)
     world = WorldState(WorldGrid())
-    world.add_player("gm", "Admin", config.ACCESS_GM, position=(1.0, 1.15, 1.0))
+    world.add_player(
+        "observer", "Admin", config.ACCESS_OBSERVER, position=(1.0, 1.15, 1.0)
+    )
     world.add_player(
         "player", "Player", config.ACCESS_PLAYER, position=(2.0, 1.15, 2.0)
     )
-    gm_session = Session(ws=object(), player_id="gm")
+    observer_session = Session(ws=object(), player_id="observer")
     player_session = Session(ws=object(), player_id="player")
 
     await handle_message(
@@ -140,28 +142,28 @@ async def test_spawn_errors_are_addressed_and_success_is_system_message(monkeypa
 
     await handle_message(
         world,
-        gm_session,
+        observer_session,
         {"type": "chat_message", "text": "/spawn ghost nan 2 3"},
     )
     error = world.events.pop()
     assert error["type"] == "interact_error"
-    assert error["player_id"] == "gm"
-    assert error["_route"]["target_player_id"] == "gm"
+    assert error["player_id"] == "observer"
+    assert error["_route"]["target_player_id"] == "observer"
     assert "ghost" not in world.npcs
 
     await handle_message(
         world,
-        gm_session,
+        observer_session,
         {"type": "chat_message", "text": "/spawn ghost 1 2"},
     )
     error = world.events.pop()
     assert error["type"] == "interact_error"
-    assert error["player_id"] == "gm"
-    assert error["_route"]["target_player_id"] == "gm"
+    assert error["player_id"] == "observer"
+    assert error["_route"]["target_player_id"] == "observer"
 
     await handle_message(
         world,
-        gm_session,
+        observer_session,
         {"type": "chat_message", "text": "/spawn ghost 1.5 2.5 3.5"},
     )
     assert "ghost" in world.npcs
@@ -171,12 +173,12 @@ async def test_spawn_errors_are_addressed_and_success_is_system_message(monkeypa
     assert success["username"] == "server"
     assert success["role"] == "system"
     assert success["text"] == "NPC ghost заспавнен"
-    assert success["_route"]["target_player_id"] == "gm"
+    assert success["_route"]["target_player_id"] == "observer"
 
     world.emit(success)
-    sessions = {"gm": gm_session, "player": player_session}
+    sessions = {"observer": observer_session, "player": player_session}
     await broadcast_tick(world, sessions)
-    gm_events = _event_texts(_outbox_events(gm_session))
+    observer_events = _event_texts(_outbox_events(observer_session))
     player_events = _event_texts(_outbox_events(player_session))
-    assert "NPC ghost заспавнен" in gm_events
+    assert "NPC ghost заспавнен" in observer_events
     assert "NPC ghost заспавнен" not in player_events

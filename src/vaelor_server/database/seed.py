@@ -2,7 +2,7 @@ import asyncio
 import os
 import secrets
 
-from vaelor_server.config import ACCESS_GM, ACCESS_MODERATOR, ACCESS_PLAYER
+from vaelor_server.config import ACCESS_MODERATOR, ACCESS_OBSERVER, ACCESS_PLAYER
 from vaelor_server.database.security import hash_password
 from vaelor_server.database.uow import UnitOfWork
 
@@ -19,7 +19,7 @@ def _dev_access_level() -> int:
         level = int(raw)
     except ValueError:
         return ACCESS_PLAYER
-    if level in {ACCESS_PLAYER, ACCESS_MODERATOR, ACCESS_GM}:
+    if level in {ACCESS_PLAYER, ACCESS_MODERATOR, ACCESS_OBSERVER}:
         return level
     return ACCESS_PLAYER
 

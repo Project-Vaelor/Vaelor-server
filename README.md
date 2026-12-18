@@ -41,7 +41,7 @@ uv run vaelor-server
 # обычный игрок (пароль будет запрошен интерактивно)
 uv run vaelor-server-admin create-account --username player1
 
-# администратор/GM (уровень доступа 3)
+# администратор/OBSERVER (уровень доступа 3)
 uv run vaelor-server-admin create-account --username admin --admin
 ```
 
@@ -73,15 +73,15 @@ VAELOR_DEV_SEED=1 uv run vaelor-server
 ```
 
 По умолчанию создаётся один аккаунт `dev` с уровнем `player` и случайным
-паролем; пароль один раз печатается в stdout. GM по умолчанию не создаётся.
+паролем; пароль один раз печатается в stdout. OBSERVER по умолчанию не создаётся.
 Свои учётные данные можно задать через `VAELOR_DEV_USERNAME`,
-`VAELOR_DEV_PASSWORD` и `VAELOR_DEV_ACCESS_LEVEL` (например, `3` для GM).
+`VAELOR_DEV_PASSWORD` и `VAELOR_DEV_ACCESS_LEVEL` (например, `3` для OBSERVER).
 Если аккаунт с таким именем уже существует, seed его не перезаписывает.
 
 ### Ротация и удаление старых дефолтных аккаунтов
 
 В старых локальных БД могли остаться аккаунты из прежнего безусловного seed:
-`fazzyt` (GM) и `test` с паролем `1234`. Проверьте свою БД и удалите или
+`fazzyt` (OBSERVER) и `test` с паролем `1234`. Проверьте свою БД и удалите или
 смените им пароли:
 
 ```bash
@@ -109,7 +109,7 @@ uv run alembic revision --autogenerate -m "название"
 - `interact_error` и `interact_success` доставляются только участнику;
   обычный чат — игрокам в AOI; системные сообщения `/spawn` — только автору
   команды с `role="system"`, `username="server"`.
-- Роли: `player` (1), `moderator` (2), `gm` (3).
+- Роли: `player` (1), `moderator` (2), `observer` (3).
 - NPC, созданные через `/spawn`, существуют в памяти до перезапуска сервера и
   в БД не сохраняются.
 
